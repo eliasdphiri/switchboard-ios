@@ -64,11 +64,11 @@ struct LinkReport: Identifiable, Hashable {
         self.url = url
         host = (url.host ?? "").lowercased()
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let before = parts?.queryItems?.count ?? 0
+        let items = parts?.queryItems ?? []
         let tracking = ["fbclid", "gclid", "igshid", "mc_eid", "mc_cid", "ref_src", "msclkid", "yclid"]
-        parts?.queryItems = parts?.queryItems?.filter { !$0.name.hasPrefix("utm_") && !tracking.contains($0.name) }
-        if parts?.queryItems?.isEmpty == true { parts?.queryItems = nil }
-        removed = before - (parts?.queryItems?.count ?? 0)
+        let kept = items.filter { !$0.name.hasPrefix("utm_") && !tracking.contains($0.name) }
+        parts?.queryItems = kept.isEmpty ? nil : kept
+        removed = items.count - kept.count
         clean = parts?.url ?? url
         flags = LinkReport.check(url, host)
     }
