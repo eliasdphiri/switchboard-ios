@@ -11,7 +11,7 @@ One app for my WhatsApp lines, Telegram, Instagram, X, LinkedIn, Facebook and ma
 | Follow-ups | Alerts on the phone at a set time, with an optional message ready to insert |
 | Network | WhatsApp lines, social and mail channels, burner line, focus modes |
 | Vault | Face ID, app passcode, decoy passcode, screen shield, link check, tracker blocking, clipboard clearing, plain icon, panic wipe, four skins (Ice, Violet, Flare, Gold) |
-| Screen report | `/report` in the command bar lists sizes, positions and icon names of the open WhatsApp page, with no names or messages, for fixing a screen that looks wrong |
+| Screen report | Holding the reload button in a channel lists sizes, positions and icon names of the open WhatsApp page, with no names or messages, for fixing a screen that looks wrong |
 
 ## Install
 

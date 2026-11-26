@@ -210,7 +210,12 @@ struct ChannelScreen: View {
                     Button { store.sheet = .dossier(id, chatName) } label: { Image(systemName: "person.text.rectangle") }
                         .accessibilityLabel("Open dossier")
                 }
-                Button { store.reload(id) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload")
+                // Tap reloads. Hold for the screen report.
+                Menu {
+                    Button("Reload") { store.reload(id) }
+                    Button("Screen report") { store.report() }
+                } label: { Image(systemName: "arrow.clockwise") } primaryAction: { store.reload(id) }
+                .accessibilityLabel("Reload")
             }
         }
         .translationPresentation(isPresented: $translating, text: translateText)

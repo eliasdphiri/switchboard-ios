@@ -69,7 +69,6 @@ struct CommandSheet: View {
             ("/skin", "Switch to the next colour", { nextSkin() }),
             ("/lock", "Lock now", { store.sheet = nil; store.lock() }),
             ("/panic", "Go to the panic wipe", { store.sheet = nil; store.tab = 3; store.flash("Hold the panic button for 3 seconds.") }),
-            ("/report", "Layout report for a screen that looks wrong", { store.report() }),
         ]
     }
 

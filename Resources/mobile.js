@@ -252,7 +252,7 @@
     return (all[all.length - 1]?.innerText || '').trim();
   };
 
-  // Called by /report: layout facts for fixing screen problems. Sizes, tags and icon names only, no names or message text.
+  // Called by the screen report: layout facts for fixing screen problems. Sizes, tags and icon names only, no names or message text.
   window.__sbReport = () => {
     const box = e => {
       const r = e.getBoundingClientRect(), s = getComputedStyle(e);

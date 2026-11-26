@@ -216,7 +216,7 @@ final class Store: ObservableObject {
 
     /// Layout facts from the open channel's page, for fixing screen problems.
     func report() {
-        guard let view = route.last.flatMap({ views[$0] }) else { return flash("Open a WhatsApp line first, then run /report.") }
+        guard let view = route.last.flatMap({ views[$0] }) else { return }
         Task { sheet = .report(await view.report()) }
     }
 
