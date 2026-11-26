@@ -1,7 +1,10 @@
 name: build
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   ipa:
     runs-on: macos-latest
@@ -22,3 +25,8 @@ jobs:
         with:
           name: Switchboard-ipa
           path: Switchboard.ipa
+      - name: Publish ipa to the builds branch
+        run: |
+          git config user.name "Elias Dan Phiri" && git config user.email "eliasdphiri217@gmail.com"
+          git switch --orphan builds && git rm -rqf --cached . && git clean -fdqx -e Switchboard.ipa
+          git add Switchboard.ipa && git commit -qm "Build ${GITHUB_SHA::7}" && git push -fq origin builds
