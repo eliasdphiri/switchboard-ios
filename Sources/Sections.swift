@@ -60,8 +60,6 @@ struct FollowUpsView: View {
 
 struct NetworkView: View {
     @EnvironmentObject var store: Store
-    @State private var renaming: Channel?
-    @State private var newName = ""
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
@@ -108,18 +106,10 @@ struct NetworkView: View {
                     }
                 }
                 .panel()
-                Text("Hold a channel to rename it, move it between Work and Personal, or remove it.")
+                Text("Tap the pencil on a channel to rename it, change its colour, move it between Work and Personal, or remove it.")
                     .font(.caption).foregroundStyle(Palette.muted)
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
-        }
-        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
-            Button("Save") {
-                if let channel = renaming { store.update(channel.id) { $0.name = String(newName.prefix(24)) } }
-                renaming = nil
-            }
-            Button("Cancel", role: .cancel) { renaming = nil }
         }
     }
 
@@ -132,21 +122,18 @@ struct NetworkView: View {
     }
 
     private func tile(_ c: Channel) -> some View {
-        Button { store.open(c.id) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                Tag(text: "\(c.service == .whatsapp ? c.group : c.service.info.name) // \(store.unread[c.id] ?? 0)")
+        HStack(spacing: 0) {
+            Button { store.open(c.id) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                    Tag(text: "\(c.service == .whatsapp ? c.group : c.service.info.name) // \(store.unread[c.id] ?? 0)")
+                }
+                .padding(.leading, 12).frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
             }
-            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 58, alignment: .leading).panel()
-            .overlay(alignment: .top) { Rectangle().fill(Color(hex: c.color)).frame(height: 2) }
+            Button { store.sheet = .edit(c) } label: { Image(systemName: "pencil").frame(width: 44, height: 58) }
+                .foregroundStyle(Palette.muted).accessibilityLabel("Edit \(c.name)")
         }
-        .contextMenu {
-            Button("Rename") { newName = c.name; renaming = c }
-            Button(c.group == "work" ? "Move to Personal" : "Move to Work") {
-                store.update(c.id) { $0.group = c.group == "work" ? "personal" : "work" }
-            }
-            Button("Remove from this phone", role: .destructive) { Task { await store.remove(c.id) } }
-        }
+        .panel().overlay(alignment: .top) { Rectangle().fill(Color(hex: c.color)).frame(height: 2) }
     }
 }
 
@@ -177,6 +164,14 @@ struct VaultView: View {
                     toggle("Clear the clipboard after 60 seconds", "For anything copied while the app is open", $store.settings.clearClipboard)
                     toggle("Plain app icon", "Swaps the icon for one that gives nothing away",
                            Binding(get: { store.settings.plainIcon }, set: { store.setPlainIcon($0) }))
+                    HStack(spacing: 0) {
+                        label("Text size in WhatsApp lines", "100% is WhatsApp Web's own size")
+                        Spacer()
+                        Button { store.setZoom(-0.1) } label: { Image(systemName: "minus").frame(width: 40, height: 44) }.accessibilityLabel("Smaller text")
+                        Text("\(Int((store.settings.zoom * 100).rounded()))%").font(.mono(13)).foregroundStyle(Palette.text).frame(width: 50)
+                        Button { store.setZoom(0.1) } label: { Image(systemName: "plus").frame(width: 40, height: 44) }.accessibilityLabel("Larger text")
+                    }
+                    .foregroundStyle(store.accent).padding(.horizontal, 12).frame(minHeight: 58)
                 }
                 .panel()
                 panic

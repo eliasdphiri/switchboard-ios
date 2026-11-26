@@ -9,6 +9,7 @@ struct SheetRouter: View {
         case .replies: RepliesSheet()
         case .report(let text): ReportSheet(text: text)
         case .add(let service): AddChannelSheet(service: service)
+        case .edit(let channel): AddChannelSheet(service: channel.service, editing: channel)
         case .remind(let channel, let chat): RemindSheet(channel: channel, chat: chat)
         case .relay(let text): RelaySheet(text: text)
         case .dossier(let channel, let chat): DossierSheet(channel: channel, chat: chat)
@@ -235,12 +236,14 @@ struct RepliesSheet: View {
 struct AddChannelSheet: View {
     @EnvironmentObject var store: Store
     let service: Service
+    var editing: Channel?
     @State private var name = ""
     @State private var color = ""
     @State private var group = "work"
+    @State private var removing = false
 
     var body: some View {
-        SheetFrame(service == .whatsapp ? "Link a WhatsApp line" : "Add \(service.info.name)", tag: "Sealed in its own profile") {
+        SheetFrame(editing.map { "Edit \($0.name)" } ?? (service == .whatsapp ? "Link a WhatsApp line" : "Add \(service.info.name)"), tag: "Sealed in its own profile") {
             Field(title: service == .whatsapp ? "Line name, for example Work" : "Name, for example \(service.info.name) personal", text: $name)
             Tag(text: "Tag")
             HStack(spacing: 8) {
@@ -257,17 +260,33 @@ struct AddChannelSheet: View {
                 Text("Personal").tag("personal")
             }
             .pickerStyle(.segmented)
-            if service == .whatsapp {
+            if let editing {
+                Button("Save") {
+                    let title = name.trimmingCharacters(in: .whitespaces)
+                    store.update(editing.id) { $0.name = title.isEmpty ? editing.name : String(title.prefix(24)); $0.color = color; $0.group = group }
+                    store.sheet = nil
+                }
+                .buttonStyle(PrimaryStyle(accent: store.accent))
+                Button("Remove from this phone") { removing = true }.buttonStyle(OutlineStyle(color: Palette.danger))
+                    .confirmationDialog("Remove \(editing.name)? Its sign-in on this phone is erased.", isPresented: $removing, titleVisibility: .visible) {
+                        Button("Remove", role: .destructive) { store.sheet = nil; Task { await store.remove(editing.id) } }
+                    }
+            } else if service == .whatsapp {
                 Text("After you add it, WhatsApp shows a pairing code. On the phone for that number open WhatsApp, Settings, Linked devices, Link a device, and scan it.")
                     .font(.footnote).foregroundStyle(Palette.muted)
             } else {
                 Text("After you add it, sign in on the page that opens. The sign-in stays on this phone, inside this channel only.")
                     .font(.footnote).foregroundStyle(Palette.muted)
             }
-            Button("Add channel") { store.open(store.add(service, name: name, color: color, group: group)) }
-                .buttonStyle(PrimaryStyle(accent: store.accent))
+            if editing == nil {
+                Button("Add channel") { store.open(store.add(service, name: name, color: color, group: group)) }
+                    .buttonStyle(PrimaryStyle(accent: store.accent))
+            }
         }
-        .onAppear { color = tagColors.first { c in !store.channels.contains { $0.color == c } } ?? tagColors[0] }
+        .onAppear {
+            if let editing { name = editing.name; color = editing.color; group = editing.group }
+            else { color = tagColors.first { c in !store.channels.contains { $0.color == c } } ?? tagColors[0] }
+        }
     }
 }
 

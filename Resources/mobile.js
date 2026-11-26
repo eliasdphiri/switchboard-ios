@@ -7,9 +7,11 @@
   const post = message => window.webkit?.messageHandlers?.sb?.postMessage(message);
   const root = document.documentElement;
   const css = `
-    html[data-sb-linked], html[data-sb-linked] body { overflow-x: hidden !important; max-width: 100vw !important; }
-    [data-sb-up] { min-width: 0 !important; max-width: 100vw !important; width: 100% !important; }
-    [data-sb-row] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; }
+    html[data-sb-linked], html[data-sb-linked] body { overflow-x: hidden !important; max-width: 100vw !important; height: 100% !important; min-height: 0 !important; }
+    [data-sb-up] { min-width: 0 !important; max-width: 100vw !important; width: 100% !important; min-height: 0 !important; }
+    [data-sb-row] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; min-height: 0 !important; }
+    [data-sb-low] { min-height: 0 !important; }
+    html[data-sb-mode="chat"] #main header, [data-sb-extra][data-sb-open] header { padding-left: 46px !important; }
     [data-sb-row] > * { flex: 0 0 auto !important; min-width: 0 !important; max-width: 100vw !important; }
     [data-sb-row] > [data-sb-rail] { min-width: 56px !important; }
     [data-sb-fit] { min-width: 0 !important; }
@@ -38,7 +40,8 @@
     mode = next;
     title = name;
     root.dataset.sbMode = next;
-    post({ chat: next === 'chat', title: name });
+    const head = next === 'chat' && document.querySelector('#main header');
+    post({ chat: next === 'chat', title: name, bar: head ? getComputedStyle(head).backgroundColor : '' });
   }
 
   // Linked: lock the page to the phone's width. Pairing code on screen: show the whole page and allow pinch zoom.
@@ -63,10 +66,12 @@
     return !!go;
   }
 
-  // Lifts wide fixed minimum widths on the wrappers just inside a pane, and nowhere else.
+  // Lifts large fixed minimum widths and heights on the wrappers just inside a pane, and nowhere else.
   function fit(pane, depth = 0) {
     for (const c of pane.children) {
-      if (parseFloat(getComputedStyle(c).minWidth) > 200) c.dataset.sbFit = '';
+      const s = getComputedStyle(c);
+      if (parseFloat(s.minWidth) > 200) c.dataset.sbFit = '';
+      if (parseFloat(s.minHeight) > 300) c.dataset.sbLow = '';
       if (depth < 3 && c.children.length < 12) fit(c, depth + 1);
     }
   }
@@ -227,6 +232,16 @@
     if (bar && !e.target.closest('button, [role="button"], [contenteditable="true"], input')) bar.querySelector('[contenteditable="true"]')?.focus();
   }, true);
 
+  // Keyboard up or down: the page should fit the room that is left. If it still runs long, keep the message box in view.
+  function settle() {
+    if (linked !== true) return;
+    const bar = document.querySelector('#main footer');
+    if (root.scrollHeight > innerHeight + 4 && bar?.contains(document.activeElement)) bar.scrollIntoView({ block: 'end' });
+    else if (scrollY && root.scrollHeight <= innerHeight + 4) scrollTo(0, 0);
+  }
+  addEventListener('resize', () => setTimeout(settle, 350));
+  document.addEventListener('focusin', () => setTimeout(settle, 350));
+
   // Called by the app: open the chat with this name, if it is in the list.
   window.__sbOpen = name => {
     const row = rows().find(r => nameOf(r) === name);
@@ -239,9 +254,9 @@
     return true;
   };
 
-  // Called by the app's back button: back to the list, and close the chat in WhatsApp too.
+  // Called by the app's back button: closes an open drawer first, otherwise goes back to the list and closes the chat in WhatsApp too.
   window.__sbBack = () => {
-    setMode('list');
+    if (!document.querySelector('[data-sb-open]')) setMode('list');
     const esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
     (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
   };
@@ -257,7 +272,7 @@
     const box = e => {
       const r = e.getBoundingClientRect(), s = getComputedStyle(e);
       return [e.localName + (e.id ? '#' + e.id : ''), Object.keys(e.dataset).filter(k => k.startsWith('sb')).join('+'), e.getAttribute('role') || '',
-        [r.x, r.y, r.width, r.height].map(Math.round).join(' '), s.display, s.position, s.flex, s.minWidth, s.webkitUserSelect || s.userSelect, s.pointerEvents, e.childElementCount].join('|');
+        [r.x, r.y, r.width, r.height].map(Math.round).join(' '), s.display, s.position, s.flex, s.minWidth + '/' + s.minHeight, s.webkitUserSelect || s.userSelect, s.pointerEvents, e.childElementCount].join('|');
     };
     const icons = where => [...new Set([...document.querySelectorAll(where + ' [data-icon], ' + where + ' svg title')]
       .map(e => (e.getAttribute('data-icon') || e.textContent).slice(0, 30)))].slice(0, 40);
@@ -267,8 +282,9 @@
     for (let e = edit; e && e.id !== 'main' && chain.length < 9; e = e.parentElement) chain.push(box(e));
     const r = edit?.getBoundingClientRect();
     return JSON.stringify({
-      build: 3, mode, linked, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
-      view: [innerWidth, innerHeight, screen.width, root.scrollWidth, devicePixelRatio],
+      build: 4, mode, linked, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
+      view: [innerWidth, innerHeight, screen.width, root.scrollWidth, root.scrollHeight, Math.round(scrollY), devicePixelRatio],
+      above: [...document.querySelectorAll('[data-sb-up]')].map(box),
       viewport: document.querySelector('meta[name="viewport"]')?.content, focus: document.activeElement?.localName,
       panes: paneRow ? [...paneRow.children].map(box) : [], rows: rows().length,
       firstRow: first ? [...first.querySelectorAll('*')].slice(0, 14).map(box) : [],

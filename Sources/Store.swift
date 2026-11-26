@@ -14,12 +14,16 @@ struct Settings: Codable {
     var plainIcon = false
     var skin = Skin.ice
     var focus = Focus.everything
+    var textSize: Double?
+    /// Page scale for WhatsApp lines. A little above 1 brings the web page close to the size of the phone app.
+    var zoom: Double { textSize ?? 1.1 }
 }
 
 enum Sheet: Identifiable {
     case command, newChat, replies
     case report(String)
     case add(Service)
+    case edit(Channel)
     case remind(UUID?, String)
     case relay(String)
     case dossier(UUID, String)
@@ -40,6 +44,8 @@ final class Store: ObservableObject {
     /// Chats cleared from "waiting on you", with the time they were cleared.
     @Published var cleared: [String: Double] { didSet { defaults.set(cleared, forKey: "cleared") } }
     @Published var linked: [UUID: Bool] = [:]
+    /// Colour of the open chat's own header, so the status bar area can match it.
+    @Published var bar: [UUID: Color] = [:]
     /// Whose message was last in a chat, as read while that chat was open.
     @Published var seen: [String: (out: Bool, at: Date)] = [:]
     @Published var unread: [UUID: Int] = [:]
@@ -161,7 +167,7 @@ final class Store: ObservableObject {
         views.removeValue(forKey: id)?.teardown()
         route.removeAll { $0 == id }
         channels.removeAll { $0.id == id }
-        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil
+        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil; bar[id] = nil
         saved.followUps.filter { $0.channel == id }.forEach(finish)
         saved.notes.removeAll { $0.channel == id }
         guard !burner else { return }
@@ -174,6 +180,11 @@ final class Store: ObservableObject {
     func burner() {
         let id = add(.whatsapp, name: "Burner", color: "#FF8A8A", burner: true)
         open(id)
+    }
+
+    func setZoom(_ step: Double) {
+        settings.textSize = min(1.5, max(0.8, ((settings.zoom + step) * 10).rounded() / 10))
+        for view in views.values where view.channel.service == .whatsapp { view.pageZoom = settings.zoom }
     }
 
     func reload(_ id: UUID) { views[id]?.reloadHome() }
@@ -199,6 +210,10 @@ final class Store: ObservableObject {
     func received(_ id: UUID, _ body: [String: Any]) {
         if let on = body["linked"] as? Bool { linked[id] = on }
         if let chat = body["chat"] as? Bool { openChat[id] = chat ? (body["title"] as? String ?? "") : nil }
+        if let rgb = body["bar"] as? String {
+            let n = rgb.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
+            bar[id] = rgb.hasPrefix("rgb") && n.count >= 3 && (n.count < 4 || n[3] > 0.5) ? Color(red: n[0] / 255, green: n[1] / 255, blue: n[2] / 255) : nil
+        }
         if let last = body["last"] as? [String: Any], let name = last["name"] as? String, let out = last["out"] as? Bool {
             seen["\(id)|\(name)"] = (out, Date())
         }

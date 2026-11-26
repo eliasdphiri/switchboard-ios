@@ -51,6 +51,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         relay.target = self
         customUserAgent = whatsapp ? desktopAgent : phoneAgent
         allowsBackForwardNavigationGestures = !whatsapp
+        if whatsapp { pageZoom = store.settings.zoom; removeKeyboardBar() }
         scrollView.alwaysBounceHorizontal = false
         navigationDelegate = self
         uiDelegate = self
@@ -224,6 +225,28 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         var top = scene?.keyWindow?.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top
+    }
+}
+
+/// Stands in for the web page's keyboard bar (two arrows and a tick), which only costs room in a chat.
+private final class NoKeyboardBar: NSObject {
+    @objc var inputAccessoryView: UIView? { nil }
+}
+
+extension WKWebView {
+    /// Swaps the page's input view for a copy of its class that has no bar above the keyboard. Does nothing if iOS changes the view's name.
+    func removeKeyboardBar() {
+        guard let content = scrollView.subviews.first(where: { String(describing: type(of: $0)).hasPrefix("WKContent") }),
+              let base: AnyClass = object_getClass(content) else { return }
+        let name = "\(base)_NoKeyboardBar"
+        var made: AnyClass? = NSClassFromString(name)
+        if made == nil, let pair: AnyClass = objc_allocateClassPair(base, name, 0),
+           let method = class_getInstanceMethod(NoKeyboardBar.self, #selector(getter: NoKeyboardBar.inputAccessoryView)) {
+            class_addMethod(pair, #selector(getter: UIResponder.inputAccessoryView), method_getImplementation(method), method_getTypeEncoding(method))
+            objc_registerClassPair(pair)
+            made = pair
+        }
+        if let made { object_setClass(content, made) }
     }
 }
 

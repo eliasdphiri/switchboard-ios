@@ -168,18 +168,22 @@ struct ChannelScreen: View {
     let id: UUID
     @State private var translating = false
     @State private var translateText = ""
+    @State private var typing = false
 
     private var chatName: String { store.openChat[id] ?? "" }
     private var chatOpen: Bool { store.openChat[id] != nil }
     private var unlinked: Bool { store.linked[id] == false }
+    /// A WhatsApp chat is open: WhatsApp's own header is the only bar, with the back button laid over its left end.
+    private var bare: Bool { chatOpen && store.channel(id)?.service == .whatsapp }
 
     var body: some View {
         VStack(spacing: 0) {
             if let channel = store.channel(id) {
                 if unlinked { hint }
-                ZStack {
+                ZStack(alignment: .topLeading) {
                     WebHost(web: store.webView(for: channel))
                     if store.state[id] == .failed { offline }
+                    if bare { back.padding(.leading, 2).padding(.top, 8 * store.settings.zoom) }
                 }
                 if let text = store.pendingText { pending(text) }
                 if !unlinked { tools }
@@ -188,6 +192,8 @@ struct ChannelScreen: View {
             }
         }
         .background(Palette.bg)
+        .background((bare ? store.bar[id] ?? Palette.bg : Palette.bg).ignoresSafeArea(edges: .top))
+        .toolbar(bare ? .hidden : .visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(Palette.panel, for: .navigationBar)
@@ -219,6 +225,17 @@ struct ChannelScreen: View {
             }
         }
         .translationPresentation(isPresented: $translating, text: translateText)
+    }
+
+    /// Tap goes back to the chat list. Hold for reload and the screen report.
+    private var back: some View {
+        Menu {
+            Button("Reload") { store.reload(id) }
+            Button("Screen report") { store.report() }
+        } label: {
+            Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+        } primaryAction: { store.closeChat(id) }
+        .foregroundStyle(store.accent).accessibilityLabel("Back to chats")
     }
 
     private var hint: some View {
@@ -262,8 +279,16 @@ struct ChannelScreen: View {
                     if text.isEmpty { store.flash("Nothing to translate yet. Select some text, then tap Translate.") } else { translateText = text; translating = true }
                 }
             }
+            if typing {
+                tool("Hide keyboard", "keyboard.chevron.compact.down") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+            }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8).background(Palette.bg)
+        .padding(.horizontal, 12).padding(.vertical, typing ? 4 : 8).background(Palette.bg)
+        // Keyboard up: the strip shrinks to icons, so the chat keeps the room.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
     }
 
     private func selection(orLast: Bool = false) async -> String {
@@ -275,11 +300,11 @@ struct ChannelScreen: View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: icon).foregroundStyle(store.accent)
-                Text(title).font(.system(size: 11, weight: .medium))
+                if !typing { Text(title).font(.system(size: 11, weight: .medium)) }
             }
-            .frame(maxWidth: .infinity, minHeight: 50).panel()
+            .frame(maxWidth: .infinity, minHeight: typing ? 34 : 50).panel()
         }
-        .foregroundStyle(Palette.text)
+        .foregroundStyle(Palette.text).accessibilityLabel(title)
     }
 }
 
