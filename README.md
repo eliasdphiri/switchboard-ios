@@ -10,7 +10,8 @@ One app for my WhatsApp lines, Telegram, Instagram, X, LinkedIn, Facebook and ma
 | Channel screen | The service's page, plus Replies, Remind, Note, Relay and Translate |
 | Follow-ups | Alerts on the phone at a set time, with an optional message ready to insert |
 | Network | WhatsApp lines, social and mail channels, burner line, focus modes |
-| Vault | Face ID, app passcode, decoy passcode, screen shield, link check, tracker blocking, clipboard clearing, plain icon, panic wipe, skins |
+| Vault | Face ID, app passcode, decoy passcode, screen shield, link check, tracker blocking, clipboard clearing, plain icon, panic wipe, four skins (Ice, Violet, Flare, Gold) |
+| Screen report | `/report` in the command bar lists sizes, positions and icon names of the open WhatsApp page, with no names or messages, for fixing a screen that looks wrong |
 
 ## Install
 
@@ -50,5 +51,6 @@ A free Apple ID signs the app for 7 days. Sideloadly's automatic refresh renews 
 
 - Messages and feeds are drawn by each service. The deck reads only the WhatsApp chat list, and only on the phone.
 - No alerts for new messages while the app is closed. Follow-ups do alert.
+- "Waiting on me" covers unread chats and chats where the other side spoke last in the past week. Hold a row to clear it.
 - Nothing sends on its own. Quick replies and prepared messages go into the message box; I press send.
 - The decoy passcode and the panic wipe protect what is in this app, not the phones that hold the numbers.

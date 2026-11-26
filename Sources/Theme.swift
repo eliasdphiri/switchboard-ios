@@ -1,18 +1,33 @@
 import SwiftUI
 
+/// Colours follow the chosen skin. Gold swaps the cool base for warm black with copper edges.
 enum Palette {
-    static let bg = Color(hex: "#05080C"), panel = Color(hex: "#0B1118"), raised = Color(hex: "#111A23")
-    static let line = Color(hex: "#1D2A36"), edge = Color(hex: "#2E4A55")
-    static let text = Color(hex: "#E6F1F5"), muted = Color(hex: "#8FA3B0"), danger = Color(hex: "#FF8A8A")
+    static var skin = Skin.ice
+    private static func pick(_ cool: String, _ warm: String) -> Color { Color(hex: skin == .gold ? warm : cool) }
+    static var bg: Color { pick("#05080C", "#050403") }
+    static var panel: Color { pick("#0B1118", "#0F0B07") }
+    static var raised: Color { pick("#111A23", "#1A130B") }
+    static var line: Color { pick("#1D2A36", "#33241A") }
+    static var edge: Color { pick("#2E4A55", "#8C5A3C") }
+    static var text: Color { pick("#E6F1F5", "#F5EBDD") }
+    static var muted: Color { pick("#8FA3B0", "#B39A80") }
+    static let danger = Color(hex: "#FF8A8A"), copper = Color(hex: "#C7773F")
+
+    /// Fill for the main buttons: flat colour, or gold running into copper on the gold skin.
+    static func fill(_ accent: Color) -> AnyShapeStyle {
+        skin == .gold ? AnyShapeStyle(LinearGradient(colors: [accent, copper], startPoint: .topLeading, endPoint: .bottomTrailing))
+                      : AnyShapeStyle(accent)
+    }
 }
 
 enum Skin: String, CaseIterable, Codable {
-    case ice, violet, flare
+    case ice, violet, flare, gold
     var color: Color {
         switch self {
         case .ice: return Color(hex: "#5CF2D6")
         case .violet: return Color(hex: "#B9A4FF")
         case .flare: return Color(hex: "#FF9A7A")
+        case .gold: return Color(hex: "#E8B450")
         }
     }
 }
@@ -77,7 +92,7 @@ struct GridBackground: View {
             for y in stride(from: CGFloat(0), through: size.height, by: 26) {
                 p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
             }
-            ctx.stroke(p, with: .color(Color(hex: "#5CF2D6").opacity(0.045)), lineWidth: 1)
+            ctx.stroke(p, with: .color(Palette.skin.color.opacity(0.045)), lineWidth: 1)
         }
         .background(Palette.bg).ignoresSafeArea()
     }
@@ -103,7 +118,7 @@ struct PrimaryStyle: ButtonStyle {
     let accent: Color
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.head(16)).tracking(1).textCase(.uppercase).foregroundStyle(Palette.bg)
-            .frame(maxWidth: .infinity, minHeight: 52).background(accent).clipShape(Chamfer())
+            .frame(maxWidth: .infinity, minHeight: 52).background(Palette.fill(accent)).clipShape(Chamfer())
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
@@ -111,7 +126,7 @@ struct PrimaryStyle: ButtonStyle {
 struct OutlineStyle: ButtonStyle {
     var color = Palette.text
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.weight(.medium)).foregroundStyle(color)
+        configuration.label.font(.subheadline.weight(.medium)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 46).background(Palette.panel)
             .overlay(Rectangle().strokeBorder(color == Palette.text ? Palette.edge : color))
             .opacity(configuration.isPressed ? 0.7 : 1)

@@ -5,23 +5,27 @@
   window.__sb = true;
 
   const post = message => window.webkit?.messageHandlers?.sb?.postMessage(message);
+  const root = document.documentElement;
   const css = `
-    html, body { overflow-x: hidden !important; max-width: 100vw !important; }
+    html[data-sb-linked], html[data-sb-linked] body { overflow-x: hidden !important; max-width: 100vw !important; }
     [data-sb-up] { min-width: 0 !important; max-width: 100vw !important; width: 100% !important; }
     [data-sb-row] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; }
-    [data-sb-row] * { min-width: 0 !important; }
-    [data-sb-row] > * { flex: 0 0 auto !important; max-width: 100vw !important; }
+    [data-sb-row] > * { flex: 0 0 auto !important; min-width: 0 !important; max-width: 100vw !important; }
     [data-sb-row] > [data-sb-rail] { min-width: 56px !important; }
+    [data-sb-fit] { min-width: 0 !important; }
     html[data-sb-mode="list"] [data-sb-side] { flex: 1 1 auto !important; width: auto !important; }
     html[data-sb-mode="list"] [data-sb-main], html[data-sb-mode="list"] [data-sb-extra] { display: none !important; }
     html[data-sb-mode="chat"] [data-sb-rail], html[data-sb-mode="chat"] [data-sb-side] { display: none !important; }
     html[data-sb-mode="chat"] [data-sb-main] { flex: 1 1 auto !important; width: 100vw !important; }
-    html[data-sb-mode="chat"] [data-sb-extra]:not(:empty) { position: fixed !important; inset: 0 !important; width: 100vw !important; z-index: 1000 !important; }
+    html[data-sb-mode="chat"] [data-sb-extra]:not([data-sb-open]) { display: none !important; }
+    html[data-sb-mode="chat"] [data-sb-extra][data-sb-open] { position: fixed !important; inset: 0 !important; width: 100vw !important; z-index: 1000 !important; }
+    [role="dialog"], [data-animate-modal-popup], [data-animate-modal-body] { max-width: 100vw !important; }
   `;
   const style = document.createElement('style');
   style.textContent = css;
-  const tags = ['sbRow', 'sbUp', 'sbRail', 'sbSide', 'sbMain', 'sbExtra'];
-  let mode = '', title = '', hadMain = false, lastFeed = '';
+  const flag = (e, name, on) => { if (on !== (name in e.dataset)) on ? e.dataset[name] = '' : delete e.dataset[name]; };
+  const count = e => e.querySelectorAll('*').length;
+  let mode = '', title = '', hadMain = false, linked = null, fitted = null, pairWidth = 0, lastFeed = '', lastSeen = '';
 
   function chatTitle() {
     const head = document.querySelector('#main header');
@@ -33,47 +37,85 @@
     if (next === mode && name === title) return;
     mode = next;
     title = name;
-    document.documentElement.dataset.sbMode = next;
+    root.dataset.sbMode = next;
     post({ chat: next === 'chat', title: name });
   }
 
-  function viewport() {
+  // Linked: lock the page to the phone's width. Pairing code on screen: show the whole page and allow pinch zoom.
+  function viewport(side) {
     let m = document.querySelector('meta[name="viewport"]');
     if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
-    const want = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+    if (!side && document.querySelector('canvas') && root.scrollWidth > innerWidth + 8) pairWidth = Math.max(pairWidth, root.scrollWidth);
+    const want = side ? 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'
+      : pairWidth ? 'width=' + pairWidth : 'width=device-width, initial-scale=1';
     if (m.content !== want) m.content = want;
   }
 
-  // Finds the row of panes holding #side (the chat list) and labels each pane.
-  function label() {
-    const side = document.getElementById('side');
-    if (!side || document.querySelector('[data-sb-side]')?.contains(side)) return;
-    document.querySelectorAll('[data-sb-row],[data-sb-up],[data-sb-rail],[data-sb-side],[data-sb-main],[data-sb-extra]')
-      .forEach(e => tags.forEach(t => delete e.dataset[t]));
-    // The row is the first parent with another tall pane beside the chat list (the icon rail or the chat).
-    const box = e => e.getBoundingClientRect();
-    const beside = (s, c) => { const b = box(s); return b.width > 40 && b.height > 100 && (b.left >= c.right - 1 || b.right <= c.left + 1); };
-    let col = side;
-    while (col.parentElement && col.parentElement !== document.body &&
-           ![...col.parentElement.children].some(s => s !== col && beside(s, box(col)))) col = col.parentElement;
-    const row = col.parentElement;
-    if (!row || row === document.body) return;
-    row.dataset.sbRow = '';
-    for (let up = row.parentElement; up && up !== document.body; up = up.parentElement) up.dataset.sbUp = '';
-    let seen = 0;
-    for (const c of row.children) {
-      if (c === col) { c.dataset.sbSide = ''; seen = 1; }
-      else if (seen === 0) c.dataset.sbRail = '';
-      else if (seen === 1) { c.dataset.sbMain = ''; seen = 2; }
-      else c.dataset.sbExtra = '';
+  // WhatsApp offers its App Store app first on a phone. Skip that page once and go on to the pairing code.
+  function skipDownloadPage() {
+    const go = [...document.querySelectorAll('a, button, [role="button"]')].find(e => /whatsapp web/i.test(e.textContent) && e.textContent.length < 60);
+    if (go && !('sbDone' in go.dataset)) {
+      go.dataset.sbDone = '';
+      let tries = 0;
+      try { tries = Number(sessionStorage.sbSkip || 0); sessionStorage.sbSkip = tries + 1; } catch {}
+      if (tries < 2) go.click();
     }
+    return !!go;
+  }
+
+  // Lifts wide fixed minimum widths on the wrappers just inside a pane, and nowhere else.
+  function fit(pane, depth = 0) {
+    for (const c of pane.children) {
+      if (parseFloat(getComputedStyle(c).minWidth) > 200) c.dataset.sbFit = '';
+      if (depth < 3 && c.children.length < 12) fit(c, depth + 1);
+    }
+  }
+
+  // Finds the row of panes holding #side (the chat list) and labels each pane: icon rail, chat list, open chat, drawers.
+  function label(side) {
+    let row = document.querySelector('[data-sb-row]');
+    if (!row || !row.contains(side)) {
+      document.querySelectorAll('[data-sb-row],[data-sb-up]').forEach(e => { delete e.dataset.sbRow; delete e.dataset.sbUp; });
+      // The row is the first parent with another tall pane beside the chat list (the icon rail or the chat).
+      const box = e => e.getBoundingClientRect();
+      const beside = (s, c) => { const b = box(s); return b.width > 40 && b.height > 100 && (b.left >= c.right - 1 || b.right <= c.left + 1); };
+      let col = side;
+      while (col.parentElement && col.parentElement !== document.body &&
+             ![...col.parentElement.children].some(s => s !== col && beside(s, box(col)))) col = col.parentElement;
+      row = col.parentElement;
+      if (!row || row === document.body) return;
+      row.dataset.sbRow = '';
+      for (let up = row.parentElement; up && up !== document.body; up = up.parentElement) up.dataset.sbUp = '';
+      fitted = null;
+    }
+    const main = document.getElementById('main');
+    let before = true;
+    for (const c of row.children) {
+      const isSide = c.contains(side), isMain = !!main && c.contains(main);
+      const isRail = before && !isSide && count(c) > 3;
+      if (isSide) before = false;
+      flag(c, 'sbSide', isSide);
+      flag(c, 'sbMain', isMain);
+      flag(c, 'sbRail', isRail);
+      flag(c, 'sbExtra', !isSide && !isMain && !isRail);
+      // A drawer (contact info, search) counts as open only once WhatsApp has put real content in it.
+      flag(c, 'sbOpen', !isSide && !isMain && !isRail && count(c) > 8);
+      if (isSide && fitted === null) fit(c);
+      if (isMain && fitted !== main) fit(c);
+    }
+    fitted = main || false;
   }
 
   function update() {
     if (!document.head) return;
     if (!style.isConnected) document.head.appendChild(style);
-    viewport();
-    label();
+    const side = document.getElementById('side');
+    const state = side ? true : (skipDownloadPage() || document.querySelector('canvas')) ? false : null;
+    if (state !== null && state !== linked) { linked = state; post({ linked }); }
+    flag(root, 'sbLinked', !!side);
+    viewport(side);
+    if (!side) return;
+    label(side);
     const hasMain = !!document.getElementById('main');
     if (hasMain && (!hadMain || mode === 'chat')) setMode('chat');
     if (!hasMain) setMode('list');
@@ -89,8 +131,62 @@
   }
   const nameOf = row => (row.querySelector('span[title]')?.getAttribute('title') || '').trim();
 
-  // Reads name, time, preview and unread count from each visible row. Only works while the list is on screen.
+  // True when the row's last message is mine: WhatsApp puts a tick or clock mark in front of it.
+  const mark = /check|tick|done|deliver|\bsent\b|\bread\b|pending|clock|-time\b/;
+  const sent = row => [...row.querySelectorAll('[data-icon], svg title, [aria-label]')].some(e => {
+    const label = e.getAttribute('aria-label') || '';
+    return mark.test((e.getAttribute('data-icon') || (e.localName === 'title' ? e.textContent : label.length < 15 ? label : '')).toLowerCase());
+  });
+
+  // Turns the list's time text ("14:02", "Yesterday", "Monday", "18/11/2026") into times.
+  // Day-first or month-first is settled across the whole list: no month 13, nothing in the future, newest on top.
+  function stamps(texts) {
+    const lang = root.lang || navigator.language || 'en', now = new Date();
+    const noon = back => new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12).getTime();
+    const words = {};
+    let dayFirst = true;
+    try {
+      words[new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(-1, 'day').toLowerCase()] = 1;
+      for (let i = 1; i <= 7; i++) words[new Intl.DateTimeFormat(lang, { weekday: 'long' }).format(noon(i)).toLowerCase()] = i;
+      const parts = new Intl.DateTimeFormat(lang).formatToParts(now).map(p => p.type);
+      dayFirst = parts.indexOf('day') < parts.indexOf('month');
+    } catch {}
+    const date = ([a, b, y], first) => {
+      if (a > 31) return new Date(a, b - 1, y, 12).getTime();
+      const [d, m] = first ? [a, b] : [b, a];
+      return m > 12 ? NaN : new Date(y < 100 ? y + 2000 : y, m - 1, d, 12).getTime();
+    };
+    const clean = texts.map(t => t.toLowerCase().replace(/[^a-z0-9À-￿:\/.\- ]/g, '').replace(/[‎‏‪-‮]/g, '').trim());
+    const nums = clean.map(t => (t.match(/\d+/g) || []).map(Number));
+    const dated = nums.filter((n, i) => n.length === 3 && !clean[i].includes(':'));
+    const faults = first => {
+      let last = Infinity, n = 0;
+      for (const x of dated) { const t = date(x, first); if (!(t <= now.getTime() + 864e5)) n += 10; else { if (t > last) n++; last = t; } }
+      return n;
+    };
+    if (faults(true) !== faults(false)) dayFirst = faults(true) < faults(false);
+    return clean.map((t, i) => {
+      const n = nums[i];
+      if (t.includes(':') && n.length >= 2) {
+        const h = n[0] % 12 + (t.includes('pm') ? 12 : t.includes('am') ? 0 : n[0] >= 12 ? 12 : 0);
+        const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, n[1]).getTime();
+        return at > now.getTime() + 12e4 ? at - 864e5 : at;
+      }
+      if (words[t]) return noon(words[t]);
+      return n.length === 3 ? date(n, dayFirst) || 0 : 0;
+    });
+  }
+
+  // List on screen: reads name, time, preview, unread count and whose turn it is from each row.
+  // Chat on screen: reads whether the last message in it is mine.
   function scan() {
+    if (mode === 'chat') {
+      const all = document.querySelectorAll('#main .message-in, #main .message-out');
+      const out = all.length ? all[all.length - 1].classList.contains('message-out') : null;
+      const key = title + '|' + out;
+      if (out !== null && title && key !== lastSeen) { lastSeen = key; post({ last: { name: title, out } }); }
+      return;
+    }
     if (mode !== 'list') return;
     const feed = rows().slice(0, 30).map(row => {
       const lines = row.innerText.split('\n').map(s => s.trim()).filter(Boolean);
@@ -101,27 +197,34 @@
         time: lines[1] || '',
         preview: lines.slice(2).filter(l => !/^\d+$/.test(l)).join(' ').slice(0, 140),
         unread: badge ? (parseInt(badge.textContent, 10) || 1) : (lines.length > 3 && /^\d+$/.test(tail) ? Number(tail) : 0),
-        out: !!row.querySelector('[data-icon*="check"], [data-icon*="-time"]')
+        out: sent(row)
       };
     }).filter(item => item.name);
+    stamps(feed.map(f => f.time)).forEach((s, i) => { feed[i].stamp = s; });
     const key = JSON.stringify(feed);
     if (!feed.length || key === lastFeed) return;
     lastFeed = key;
-    post({ feed });
+    // ticks: at least one row carries a sent mark, so "no mark" can be trusted to mean the other side spoke last.
+    post({ feed, ticks: feed.some(f => f.out) });
   }
 
+  // A timer, not an animation frame: frames stop while the page is off screen, and a missed update could leave a closed drawer in the way.
   let queued = false;
   new MutationObserver(() => {
     if (queued) return;
     queued = true;
-    requestAnimationFrame(() => { queued = false; update(); });
-  }).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scan, 4000);
+    setTimeout(() => { queued = false; update(); }, 50);
+  }).observe(root, { childList: true, subtree: true });
+  setInterval(() => { update(); scan(); }, 4000);
 
-  // Tapping a chat in the list opens it, even when WhatsApp reuses the open pane.
   document.addEventListener('click', e => {
-    if (!e.target.closest?.('#side [role="listitem"], #side [role="row"]')) return;
-    setTimeout(() => { if (document.getElementById('main')) setMode('chat'); }, 300);
+    // Tapping a chat in the list opens it, even when WhatsApp reuses the open pane.
+    if (e.target.closest?.('#side [role="listitem"], #side [role="row"]')) {
+      setTimeout(() => { if (document.getElementById('main')) setMode('chat'); }, 300);
+    }
+    // Tapping the bar around the message box puts the cursor in the box, so the keyboard comes up.
+    const bar = e.target.closest?.('#main footer');
+    if (bar && !e.target.closest('button, [role="button"], [contenteditable="true"], input')) bar.querySelector('[contenteditable="true"]')?.focus();
   }, true);
 
   // Called by the app: open the chat with this name, if it is in the list.
@@ -141,6 +244,37 @@
     setMode('list');
     const esc = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
     (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', esc));
+  };
+
+  // Called by Translate when nothing is selected: the last message received in the open chat.
+  window.__sbLastIn = () => {
+    const all = document.querySelectorAll('#main .message-in .selectable-text');
+    return (all[all.length - 1]?.innerText || '').trim();
+  };
+
+  // Called by /report: layout facts for fixing screen problems. Sizes, tags and icon names only, no names or message text.
+  window.__sbReport = () => {
+    const box = e => {
+      const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+      return [e.localName + (e.id ? '#' + e.id : ''), Object.keys(e.dataset).filter(k => k.startsWith('sb')).join('+'), e.getAttribute('role') || '',
+        [r.x, r.y, r.width, r.height].map(Math.round).join(' '), s.display, s.position, s.flex, s.minWidth, s.webkitUserSelect || s.userSelect, s.pointerEvents, e.childElementCount].join('|');
+    };
+    const icons = where => [...new Set([...document.querySelectorAll(where + ' [data-icon], ' + where + ' svg title')]
+      .map(e => (e.getAttribute('data-icon') || e.textContent).slice(0, 30)))].slice(0, 40);
+    const paneRow = document.querySelector('[data-sb-row]'), first = rows()[0];
+    const edit = document.querySelector('#main footer [contenteditable="true"]');
+    const chain = [];
+    for (let e = edit; e && e.id !== 'main' && chain.length < 9; e = e.parentElement) chain.push(box(e));
+    const r = edit?.getBoundingClientRect();
+    return JSON.stringify({
+      build: 3, mode, linked, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
+      view: [innerWidth, innerHeight, screen.width, root.scrollWidth, devicePixelRatio],
+      viewport: document.querySelector('meta[name="viewport"]')?.content, focus: document.activeElement?.localName,
+      panes: paneRow ? [...paneRow.children].map(box) : [], rows: rows().length,
+      firstRow: first ? [...first.querySelectorAll('*')].slice(0, 14).map(box) : [],
+      listIcons: icons('#side'), boxIcons: icons('#main footer'), messageBox: chain,
+      onTopOfBox: r ? document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).slice(0, 5).map(box) : []
+    });
   };
 
   update();

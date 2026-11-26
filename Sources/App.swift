@@ -17,6 +17,7 @@ struct SwitchboardApp: App {
                     ShieldCover()
                 }
             }
+            .id(store.settings.skin)
             .environmentObject(store)
             .preferredColorScheme(.dark)
             .tint(store.accent)
@@ -55,10 +56,10 @@ struct RootView: View {
         .sheet(item: $store.sheet) { sheet in
             SheetRouter(sheet: sheet).environmentObject(store).presentationBackground(Palette.bg)
         }
-        .overlay(alignment: .top) {
+        .overlay(alignment: .bottom) {
             if let toast = store.toast {
                 Text(toast).font(.footnote.weight(.medium)).foregroundStyle(Palette.text)
-                    .padding(12).panel(store.accent).padding(.horizontal, 16).padding(.top, 8)
+                    .padding(12).panel(store.accent).padding(.horizontal, 16).padding(.bottom, 130)
             }
         }
         .animation(.easeOut(duration: 0.2), value: store.toast)

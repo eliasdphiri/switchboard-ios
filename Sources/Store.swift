@@ -18,6 +18,7 @@ struct Settings: Codable {
 
 enum Sheet: Identifiable {
     case command, newChat, replies
+    case report(String)
     case add(Service)
     case remind(UUID?, String)
     case relay(String)
@@ -33,7 +34,14 @@ final class Store: ObservableObject {
         didSet { defaults.set(try? JSONEncoder().encode(channels.filter { !$0.burner }), forKey: "lines") }
     }
     @Published var saved: Saved { didSet { defaults.set(try? JSONEncoder().encode(saved), forKey: "saved") } }
-    @Published var settings: Settings { didSet { defaults.set(try? JSONEncoder().encode(settings), forKey: "settings") } }
+    @Published var settings: Settings {
+        didSet { Palette.skin = settings.skin; defaults.set(try? JSONEncoder().encode(settings), forKey: "settings") }
+    }
+    /// Chats cleared from "waiting on you", with the time they were cleared.
+    @Published var cleared: [String: Double] { didSet { defaults.set(cleared, forKey: "cleared") } }
+    @Published var linked: [UUID: Bool] = [:]
+    /// Whose message was last in a chat, as read while that chat was open.
+    @Published var seen: [String: (out: Bool, at: Date)] = [:]
     @Published var unread: [UUID: Int] = [:]
     @Published var state: [UUID: LoadState] = [:]
     @Published var openChat: [UUID: String] = [:]
@@ -63,7 +71,9 @@ final class Store: ObservableObject {
         channels = load("lines") ?? []
         saved = load("saved") ?? Saved()
         settings = load("settings") ?? Settings(faceID: UserDefaults.standard.bool(forKey: "faceID"))
+        cleared = UserDefaults.standard.dictionary(forKey: "cleared") as? [String: Double] ?? [:]
         locked = settings.faceID || Passcode.isSet
+        Palette.skin = settings.skin
     }
 
     // MARK: what the screens show
@@ -80,7 +90,17 @@ final class Store: ObservableObject {
         }
     }
     var items: [FeedItem] { visible.flatMap { feed[$0.id] ?? [] }.sorted { $0.stamp > $1.stamp } }
-    var waiting: [FeedItem] { items.filter(\.waiting).sorted { $0.stamp < $1.stamp } }
+    var waiting: [FeedItem] { items.filter(waits).sorted { $0.stamp < $1.stamp } }
+
+    /// Waiting on me: unread, or the other side spoke last within the past week. A cleared chat stays out until a newer message.
+    func waits(_ item: FeedItem) -> Bool {
+        if let at = cleared[item.key], at >= item.stamp.timeIntervalSince1970 { return false }
+        if item.unread > 0 { return true }
+        guard item.chat != "WhatsApp", item.stamp > Date().addingTimeInterval(-7 * 86400) else { return false }
+        if let last = seen[item.key], last.at >= item.stamp { return !last.out }
+        return item.out == false
+    }
+    func clear(_ item: FeedItem) { cleared[item.key] = Date().timeIntervalSince1970 }
     var totalUnread: Int { visible.reduce(0) { $0 + (unread[$1.id] ?? 0) } }
     var replies: [Reply] { decoy ? [] : saved.replies }
     var followUps: [FollowUp] { decoy ? [] : saved.followUps.sorted { $0.due < $1.due } }
@@ -124,8 +144,7 @@ final class Store: ObservableObject {
     func add(_ service: Service, name: String, color: String, group: String = "work", burner: Bool = false) -> UUID {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? service.info.name : String(trimmed.prefix(24))
-        var channel = Channel(name: title, color: color, service: service, group: group, burner: burner || decoy)
-        channel.hint = service == .whatsapp
+        let channel = Channel(name: title, color: color, service: service, group: group, burner: burner || decoy)
         if decoy { decoyIDs.insert(channel.id) }
         channels.append(channel)
         _ = webView(for: channel)
@@ -142,7 +161,7 @@ final class Store: ObservableObject {
         views.removeValue(forKey: id)?.teardown()
         route.removeAll { $0 == id }
         channels.removeAll { $0.id == id }
-        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil
+        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil
         saved.followUps.filter { $0.channel == id }.forEach(finish)
         saved.notes.removeAll { $0.channel == id }
         guard !burner else { return }
@@ -176,17 +195,29 @@ final class Store: ObservableObject {
         open(line)
     }
 
-    /// Called by a channel's page: which chat is open, and what its chat list shows.
+    /// Called by a channel's page: whether it is linked, which chat is open, who spoke last in it, and what its chat list shows.
     func received(_ id: UUID, _ body: [String: Any]) {
+        if let on = body["linked"] as? Bool { linked[id] = on }
         if let chat = body["chat"] as? Bool { openChat[id] = chat ? (body["title"] as? String ?? "") : nil }
+        if let last = body["last"] as? [String: Any], let name = last["name"] as? String, let out = last["out"] as? Bool {
+            seen["\(id)|\(name)"] = (out, Date())
+        }
         guard let rows = body["feed"] as? [[String: Any]] else { return }
+        let ticks = body["ticks"] as? Bool ?? false
         feed[id] = rows.enumerated().compactMap { i, row in
             guard let name = row["name"] as? String, !name.isEmpty else { return nil }
-            let time = row["time"] as? String ?? ""
-            return FeedItem(id: "\(id)|\(i)|\(name)", channel: id, chat: name, preview: row["preview"] as? String ?? "", time: time,
-                            unread: row["unread"] as? Int ?? 0, waiting: !(row["out"] as? Bool ?? true),
-                            stamp: TimeGuess.date(time).addingTimeInterval(-Double(i)))
+            let ms = row["stamp"] as? Double ?? 0
+            let stamp = ms > 0 ? Date(timeIntervalSince1970: ms / 1000 - Double(i)) : Date.distantPast
+            return FeedItem(id: "\(id)|\(i)|\(name)", channel: id, chat: name, preview: row["preview"] as? String ?? "",
+                            time: row["time"] as? String ?? "", unread: row["unread"] as? Int ?? 0,
+                            out: ticks ? (row["out"] as? Bool) : nil, stamp: stamp)
         }
+    }
+
+    /// Layout facts from the open channel's page, for fixing screen problems.
+    func report() {
+        guard let view = route.last.flatMap({ views[$0] }) else { return flash("Open a WhatsApp line first, then run /report.") }
+        Task { sheet = .report(await view.report()) }
     }
 
     // MARK: text tools
@@ -288,6 +319,7 @@ final class Store: ObservableObject {
         route = []; sheet = nil
         for id in channels.map(\.id) { await remove(id) }
         saved = Saved()
+        cleared = [:]
         settings = Settings()
         setCode(nil, decoy: false)
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()

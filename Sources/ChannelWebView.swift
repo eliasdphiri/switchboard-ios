@@ -87,9 +87,16 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         (try? await callAsyncJavaScript(insertScript, arguments: ["text": text], contentWorld: .page)) as? Bool ?? false
     }
 
-    func selection() async -> String {
-        let text = try? await evaluateJavaScript("String(window.getSelection())") as? String
+    /// The selected text. With orLast, falls back to the last message received in the open chat.
+    func selection(orLast: Bool = false) async -> String {
+        let last = orLast ? " || (window.__sbLastIn ? window.__sbLastIn() : '')" : ""
+        let text = try? await evaluateJavaScript("String(window.getSelection())" + last) as? String
         return (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func report() async -> String {
+        let text = try? await evaluateJavaScript("window.__sbReport ? window.__sbReport() : 'This page has no report.'") as? String
+        return text ?? "The page did not answer."
     }
 
     func openChat(_ name: String) async {

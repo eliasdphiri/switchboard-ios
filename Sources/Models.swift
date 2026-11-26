@@ -24,20 +24,26 @@ struct Channel: Identifiable, Encodable, Equatable, Hashable {
     var id = UUID()
     var name: String
     var color: String
-    var hint = false
     var service = Service.whatsapp
     var group = "work"
     var burner = false
+
+    /// Short enough for a chip: "CAT S62 Pro" gives "CAT S62", a phone number gives its last four digits.
+    var short: String {
+        if name.count <= 8 { return name }
+        if !name.contains(where: \.isLetter) { return "…" + String(name.filter(\.isNumber).suffix(4)) }
+        let two = name.split(separator: " ").prefix(2).joined(separator: " ")
+        return two.count <= 9 ? two : String(name.prefix(8))
+    }
 }
 
-// Lines saved by version 1 carry only id, name, colour and hint.
+// Lines saved by version 1 carry only id, name and colour.
 extension Channel: Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
         color = try c.decode(String.self, forKey: .color)
-        hint = try c.decodeIfPresent(Bool.self, forKey: .hint) ?? false
         service = try c.decodeIfPresent(Service.self, forKey: .service) ?? .whatsapp
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? "work"
         burner = false
@@ -81,40 +87,23 @@ struct FeedItem: Identifiable, Hashable {
     var preview: String
     var time: String
     var unread: Int
-    var waiting: Bool
+    var out: Bool?      // true: my message is the last one. false: theirs is. nil: the list did not say.
     var stamp: Date
 
+    var key: String { "\(channel)|\(chat)" }
+
+    /// The time as WhatsApp shows it for today, the weekday for this week, the date before that.
+    var when: String {
+        guard stamp > .distantPast, !Calendar.current.isDateInToday(stamp) else { return time }
+        let f = DateFormatter()
+        f.dateFormat = Date().timeIntervalSince(stamp) < 6 * 86400 ? "EEE" : "d MMM"
+        return f.string(from: stamp)
+    }
+
     var waited: String {
+        guard stamp > .distantPast else { return "new" }
         let minutes = max(0, Int(Date().timeIntervalSince(stamp) / 60))
         if minutes < 60 { return "\(minutes) min" }
         return minutes < 2880 ? "\(minutes / 60) h" : "\(minutes / 1440) d"
-    }
-}
-
-/// Turns the time text a chat list shows ("14:02", "Yesterday", "Monday", "18/11/2026") into a date.
-enum TimeGuess {
-    static func date(_ raw: String, now: Date = Date()) -> Date {
-        let cal = Calendar.current
-        let t = raw.lowercased().trimmingCharacters(in: .whitespaces)
-        let day: TimeInterval = 86400
-        if let colon = t.firstIndex(of: ":") {
-            let h = Int(t[..<colon].filter(\.isNumber).suffix(2)) ?? 0
-            let m = Int(t[t.index(after: colon)...].prefix(2)) ?? 0
-            let hour = t.contains("pm") && h < 12 ? h + 12 : (t.contains("am") && h == 12 ? 0 : h)
-            let d = cal.date(bySettingHour: min(hour, 23), minute: min(m, 59), second: 0, of: now) ?? now
-            return d > now.addingTimeInterval(120) ? d.addingTimeInterval(-day) : d
-        }
-        let noon = cal.startOfDay(for: now).addingTimeInterval(day / 2)
-        if t == "yesterday" { return noon.addingTimeInterval(-day) }
-        if let i = cal.weekdaySymbols.firstIndex(where: { $0.lowercased() == t }) {
-            let back = (cal.component(.weekday, from: now) - (i + 1) + 7) % 7
-            return noon.addingTimeInterval(-day * Double(back == 0 ? 7 : back))
-        }
-        let f = DateFormatter()
-        for format in ["dd/MM/yyyy", "d/M/yyyy", "MM/dd/yyyy", "d/M/yy", "yyyy-MM-dd"] {
-            f.dateFormat = format
-            if let d = f.date(from: t), d <= now { return d }
-        }
-        return now.addingTimeInterval(-day * 365)
     }
 }

@@ -7,6 +7,7 @@ struct SheetRouter: View {
         case .command: CommandSheet()
         case .newChat: NewChatSheet()
         case .replies: RepliesSheet()
+        case .report(let text): ReportSheet(text: text)
         case .add(let service): AddChannelSheet(service: service)
         case .remind(let channel, let chat): RemindSheet(channel: channel, chat: chat)
         case .relay(let text): RelaySheet(text: text)
@@ -59,7 +60,7 @@ struct CommandSheet: View {
             ("/new", "Message a number you have not saved", { store.sheet = .newChat }),
             ("/remind", "Remind me about a chat", { store.sheet = .remind(here, here.flatMap { store.openChat[$0] } ?? "") }),
             ("/reply", "Pick a quick reply", { store.sheet = .replies }),
-            ("/relay", "Send text on another channel", { store.sheet = .relay("") }),
+            ("/relay", "Carry text to another chat or channel", { store.sheet = .relay("") }),
             ("/burner", "Open a line that wipes itself", { store.burner() }),
             ("/focus everything", "Show every channel", { focus(.everything) }),
             ("/focus work", "Show only work channels", { focus(.work) }),
@@ -68,6 +69,7 @@ struct CommandSheet: View {
             ("/skin", "Switch to the next colour", { nextSkin() }),
             ("/lock", "Lock now", { store.sheet = nil; store.lock() }),
             ("/panic", "Go to the panic wipe", { store.sheet = nil; store.tab = 3; store.flash("Hold the panic button for 3 seconds.") }),
+            ("/report", "Layout report for a screen that looks wrong", { store.report() }),
         ]
     }
 
@@ -132,7 +134,9 @@ struct CommandSheet: View {
 
     private func nextSkin() {
         let all = Skin.allCases
+        store.sheet = nil
         store.settings.skin = all[((all.firstIndex(of: store.settings.skin) ?? 0) + 1) % all.count]
+        store.flash("Skin: \(store.settings.skin.rawValue).")
     }
 }
 
@@ -290,8 +294,8 @@ struct RemindSheet: View {
                 TextField("Optional: a message to have ready", text: $message, axis: .vertical).lineLimit(2...5).padding(12).panel(Palette.edge)
                 HStack(spacing: 8) {
                     quick("In 1 hour", Date().addingTimeInterval(3600))
-                    quick("18:00", next(hour: 18))
-                    quick("08:00", next(hour: 8))
+                    quick(day(next(hour: 18)) + " 18:00", next(hour: 18))
+                    quick(day(next(hour: 8)) + " 08:00", next(hour: 8))
                 }
                 DatePicker("When", selection: $due, in: Date()...).padding(.horizontal, 12).frame(minHeight: 52).panel()
                 Button("Set follow-up") {
@@ -310,6 +314,8 @@ struct RemindSheet: View {
         Button(title) { due = date }.buttonStyle(OutlineStyle())
     }
 
+    private func day(_ date: Date) -> String { Calendar.current.isDateInToday(date) ? "Today" : "Tomorrow" }
+
     /// The next time the clock shows this hour.
     private func next(hour: Int) -> Date {
         let today = Calendar.current.date(bySettingHour: hour, minute: 0, second: 0, of: Date()) ?? Date()
@@ -322,11 +328,11 @@ struct RelaySheet: View {
     @State var text: String
 
     var body: some View {
-        SheetFrame("Relay", tag: "Carry text to another channel") {
+        SheetFrame("Relay", tag: "Carry text to another chat or channel") {
             TextField("Type or paste the text to carry over", text: $text, axis: .vertical).lineLimit(4...10).padding(12).panel(Palette.edge)
             Tag(text: "Send on")
             VStack(spacing: 0) {
-                ForEach(store.visible.filter { $0.id != store.route.last }) { c in
+                ForEach(store.visible) { c in
                     Button {
                         store.pendingText = text
                         store.open(c.id)
@@ -360,8 +366,8 @@ struct DossierSheet: View {
         let due = store.followUps.filter { $0.channel == channel && $0.chat == chat }
         return SheetFrame(chat, tag: "Dossier // kept on this phone only") {
             HStack(spacing: 8) {
-                stat(item.map { $0.waiting ? $0.waited : "0" } ?? "-", "Waiting on you")
-                stat(item?.time ?? "-", "Last message")
+                stat(item.map { store.waits($0) ? $0.waited : "No" } ?? "-", "Waiting on you")
+                stat(item?.when ?? "-", "Last message")
                 stat("\(due.count)", "Open follow-ups")
             }
             Tag(text: "Your notes")
@@ -477,6 +483,21 @@ struct LinkSheet: View {
                 }
                 Button("Copy link") { UIPasteboard.general.string = report.clean.absoluteString; store.sheet = nil }.buttonStyle(OutlineStyle())
             }
+        }
+    }
+}
+
+struct ReportSheet: View {
+    @EnvironmentObject var store: Store
+    let text: String
+
+    var body: some View {
+        SheetFrame("Screen report", tag: "Layout only // no names or messages") {
+            Text("Sizes, positions and icon names from the open page. Send it along with a screenshot when a screen looks wrong.")
+                .font(.footnote).foregroundStyle(Palette.muted)
+            ShareLink(item: text) { Text("Share report") }.buttonStyle(PrimaryStyle(accent: store.accent))
+            Button("Copy") { UIPasteboard.general.string = text; store.sheet = nil; store.flash("Report copied.") }.buttonStyle(OutlineStyle())
+            Text(text).font(.mono(10)).foregroundStyle(Palette.muted).lineLimit(14).padding(10).frame(maxWidth: .infinity, alignment: .leading).panel()
         }
     }
 }

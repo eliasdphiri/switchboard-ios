@@ -57,7 +57,7 @@ struct DeckView: View {
             HStack(spacing: 8) {
                 chip("\(store.totalUnread)", "All", store.accent, filled: true) {}
                 ForEach(store.visible) { c in
-                    chip("\(store.unread[c.id] ?? 0)", String(c.name.prefix(6)), Color(hex: c.color), filled: false) { store.open(c.id) }
+                    chip("\(store.unread[c.id] ?? 0)", c.short, Color(hex: c.color), filled: false) { store.open(c.id) }
                 }
             }
         }
@@ -71,7 +71,7 @@ struct DeckView: View {
             }
             .foregroundStyle(filled ? Palette.bg : Palette.text)
             .padding(.horizontal, 10).frame(minWidth: 58, minHeight: 56)
-            .background(filled ? color : Palette.panel)
+            .background(filled ? Palette.fill(color) : AnyShapeStyle(Palette.panel))
             .overlay(Rectangle().strokeBorder(filled ? color : Palette.line))
             .overlay(alignment: .top) { Rectangle().fill(color).frame(height: 2) }
         }
@@ -84,21 +84,22 @@ struct DeckView: View {
                 HStack {
                     Tag(text: "Waiting on you", color: store.accent)
                     Spacer()
-                    Tag(text: "Longest first")
+                    Tag(text: "Hold to clear")
                 }
                 .padding(.horizontal, 12).frame(minHeight: 34)
-                ForEach(store.waiting.prefix(3)) { item in
+                ForEach(store.waiting.prefix(5)) { item in
                     Button { store.open(item.channel, chat: item.chat) } label: {
                         HStack(spacing: 10) {
                             Rectangle().fill(store.color(item.channel)).frame(width: 10, height: 10)
                             Text(item.chat).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
                             Spacer()
-                            Tag(text: String(store.channel(item.channel)?.name.prefix(10) ?? ""))
+                            Tag(text: store.channel(item.channel)?.short ?? "")
                             Text(item.waited).font(.mono(13)).foregroundStyle(store.accent)
                         }
                         .padding(.horizontal, 12).frame(minHeight: 48)
                         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
                     }
+                    .contextMenu { Button("No reply needed") { store.clear(item) } }
                 }
             }
             .panel()
@@ -131,7 +132,7 @@ struct DeckView: View {
     private func status(_ c: Channel) -> String {
         switch store.state[c.id] {
         case .failed: return "Offline, retrying"
-        case .ready: return c.hint ? "Open to link" : ((store.unread[c.id] ?? 0) > 0 ? "New activity" : "Up to date")
+        case .ready: return store.linked[c.id] == false ? "Not linked yet. Open to scan the code" : ((store.unread[c.id] ?? 0) > 0 ? "New activity" : "Up to date")
         default: return "Loading"
         }
     }
@@ -151,7 +152,7 @@ struct FeedRow: View {
                 }
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 5) {
-                    Tag(text: String(store.channel(item.channel)?.name.prefix(8) ?? "") + " " + item.time)
+                    Tag(text: "\(store.channel(item.channel)?.short ?? "") \(item.when)")
                     if item.unread > 0 { Count(value: item.unread, color: store.accent) }
                 }
             }
@@ -170,17 +171,18 @@ struct ChannelScreen: View {
 
     private var chatName: String { store.openChat[id] ?? "" }
     private var chatOpen: Bool { store.openChat[id] != nil }
+    private var unlinked: Bool { store.linked[id] == false }
 
     var body: some View {
         VStack(spacing: 0) {
             if let channel = store.channel(id) {
-                if channel.hint { hint }
+                if unlinked { hint }
                 ZStack {
                     WebHost(web: store.webView(for: channel))
                     if store.state[id] == .failed { offline }
                 }
                 if let text = store.pendingText { pending(text) }
-                tools
+                if !unlinked { tools }
             } else {
                 Text("This channel was removed.").foregroundStyle(Palette.muted).frame(maxHeight: .infinity)
             }
@@ -200,7 +202,7 @@ struct ChannelScreen: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(chatName.isEmpty ? (store.channel(id)?.name ?? "") : chatName).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Tag(text: "\(store.channel(id)?.name ?? "") // \(store.channel(id)?.service.info.name ?? "")")
+                    Tag(text: "\((chatName.isEmpty ? store.channel(id)?.group : store.channel(id)?.name) ?? "") // \(store.channel(id)?.service.info.name ?? "")")
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -215,12 +217,9 @@ struct ChannelScreen: View {
     }
 
     private var hint: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text("To link: on the phone for this number open WhatsApp, Settings, Linked devices, Link a device, then scan the code below.")
-                .font(.caption).foregroundStyle(Palette.muted)
-            Button("Got it") { store.update(id) { $0.hint = false } }.font(.caption.weight(.semibold))
-        }
-        .padding(12).background(Palette.panel)
+        Text("To link: on the phone that holds this number open WhatsApp, Settings, Linked devices, Link a device, then scan the code below. Pinch to zoom if the code is small.")
+            .font(.caption).foregroundStyle(Palette.muted)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.panel)
     }
 
     private var offline: some View {
@@ -254,17 +253,17 @@ struct ChannelScreen: View {
             }
             tool("Translate", "character.bubble") {
                 Task {
-                    let text = await selection()
-                    if text.isEmpty { store.flash("Select the text first, then tap Translate.") } else { translateText = text; translating = true }
+                    let text = await selection(orLast: true)
+                    if text.isEmpty { store.flash("Nothing to translate yet. Select some text, then tap Translate.") } else { translateText = text; translating = true }
                 }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8).background(Palette.bg)
     }
 
-    private func selection() async -> String {
+    private func selection(orLast: Bool = false) async -> String {
         guard let channel = store.channel(id) else { return "" }
-        return await store.webView(for: channel).selection()
+        return await store.webView(for: channel).selection(orLast: orLast)
     }
 
     private func tool(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
