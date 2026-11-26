@@ -161,8 +161,10 @@ struct VaultView: View {
                 Text("Vault").font(.head(30))
                 VStack(spacing: 0) {
                     toggle("Face ID unlock", "Locks the moment you leave the app", faceID)
-                    action("App passcode", "Six digits, with or instead of Face ID", store.hasCode ? "Remove" : "Set") {
-                        if store.hasCode { store.setCode(nil, decoy: false) } else { store.sheet = .passcode(decoy: false) }
+                    if !store.decoy {
+                        action("App passcode", "Six digits, with or instead of Face ID", store.hasCode ? "Remove" : "Set") {
+                            if store.hasCode { store.setCode(nil, decoy: false) } else { store.sheet = .passcode(decoy: false) }
+                        }
                     }
                     if store.hasCode, !store.decoy {
                         action("Decoy passcode", "A second code that opens an empty deck", store.hasDecoy ? "Remove" : "Set") {

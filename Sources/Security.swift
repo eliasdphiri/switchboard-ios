@@ -74,7 +74,7 @@ struct LinkReport: Identifiable, Hashable {
     }
 
     private static let brands = ["whatsapp", "facebook", "instagram", "telegram", "linkedin", "google", "microsoft", "apple", "paypal", "amazon", "netflix", "airtel", "zanaco", "stanbic", "absa"]
-    private static let shorteners = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rb.gy"]
+    private static let shorteners = ["bit.ly", "tinyurl.com", "goo.gl", "ow.ly", "is.gd", "cutt.ly", "rb.gy"]
 
     static func check(_ url: URL, _ host: String) -> [String] {
         var out: [String] = []
