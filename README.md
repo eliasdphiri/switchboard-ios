@@ -12,6 +12,8 @@ One app for my WhatsApp lines, Telegram, Instagram, X, LinkedIn, Facebook and ma
 | Network | WhatsApp lines, social and mail channels, burner line, focus modes; the pencil on a channel renames, recolours, regroups or removes it |
 | Vault | Face ID, app passcode, decoy passcode, screen shield, link check, tracker blocking, clipboard clearing, plain icon, panic wipe, four skins (Ice, Violet, Flare, Gold) |
 | About | Vault, About Switchboard: version, build, source commit, this phone, the WhatsApp Web version on each line, version history |
+| Burner | A throwaway session of any service or site, erased when the app locks or closes |
+| More tools | Cloak, transcript, translate and style my draft, save my draft, pin a chat to the deck, fill-in quick replies |
 | WhatsApp menus | Holding a message or a chat opens WhatsApp's own menu for it |
 | Screen report | Holding the back or reload button in a channel lists sizes, positions and icon names of the open WhatsApp page, with no names or messages, for fixing a screen that looks wrong |
 

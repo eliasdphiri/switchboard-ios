@@ -9,6 +9,10 @@ struct SheetRouter: View {
         case .replies: RepliesSheet()
         case .about: AboutSheet()
         case .report(let text): ReportSheet(text: text)
+        case .transcript(let text): ReportSheet(text: text, title: "Transcript", tag: "The messages loaded in this chat",
+                                                note: "Scroll up in the chat first to load older messages, then run this again for more.")
+        case .tools(let channel, let chat): ToolsSheet(channel: channel, chat: chat)
+        case .burner: BurnerSheet()
         case .add(let service): AddChannelSheet(service: service)
         case .edit(let channel): AddChannelSheet(service: channel.service, editing: channel)
         case .remind(let channel, let chat): RemindSheet(channel: channel, chat: chat)
@@ -63,7 +67,8 @@ struct CommandSheet: View {
             ("/remind", "Remind me about a chat", { store.sheet = .remind(here, here.flatMap { store.openChat[$0] } ?? "") }),
             ("/reply", "Pick a quick reply", { store.sheet = .replies }),
             ("/relay", "Carry text to another chat or channel", { store.sheet = .relay("") }),
-            ("/burner", "Open a line that wipes itself", { store.burner() }),
+            ("/burner", "A throwaway session of any service", { store.sheet = .burner }),
+            ("/cloak", "Blur messages until tapped, on or off", { store.setCloak(!store.cloaked); store.sheet = nil; store.flash(store.cloaked ? "Cloak on." : "Cloak off.") }),
             ("/focus everything", "Show every channel", { focus(.everything) }),
             ("/focus work", "Show only work channels", { focus(.work) }),
             ("/focus personal", "Show only personal channels", { focus(.personal) }),
@@ -204,7 +209,7 @@ struct RepliesSheet: View {
                         HStack(spacing: 4) {
                             Button {
                                 store.sheet = nil
-                                store.insert(reply.text)
+                                store.insert(filled(reply.text))
                             } label: {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(reply.title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
@@ -224,6 +229,7 @@ struct RepliesSheet: View {
                 .panel()
             }
             Tag(text: "New quick reply")
+            Text("Write {name}, {date} or {time} in a reply and it is filled in when you insert it.").font(.footnote).foregroundStyle(Palette.muted)
             Field(title: "Short name", text: $title)
             TextField("The message", text: $text, axis: .vertical).lineLimit(3...6).padding(12).panel(Palette.edge)
             Button("Save reply") {
@@ -231,6 +237,125 @@ struct RepliesSheet: View {
                 title = ""; text = ""
             }
             .buttonStyle(OutlineStyle(color: store.accent)).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+    }
+}
+
+extension RepliesSheet {
+    /// Fills {name} with the open chat's first name, {date} and {time} with now.
+    func filled(_ text: String) -> String {
+        let chat = store.route.last.flatMap { store.openChat[$0] } ?? ""
+        let first = chat.contains(where: \.isLetter) ? String(chat.split(separator: " ").first ?? "") : ""
+        return text.replacingOccurrences(of: "{name}", with: first)
+            .replacingOccurrences(of: "{date}", with: Date().formatted(date: .abbreviated, time: .omitted))
+            .replacingOccurrences(of: "{time}", with: Date().formatted(date: .omitted, time: .shortened))
+    }
+}
+
+/// Every tool for the open chat. The strip under the chat keeps the four used most.
+struct ToolsSheet: View {
+    @EnvironmentObject var store: Store
+    let channel: UUID
+    let chat: String
+    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+    var body: some View {
+        let whatsapp = store.channel(channel)?.service == .whatsapp
+        return SheetFrame("Tools", tag: chat.isEmpty ? (store.channel(channel)?.name ?? "") : chat) {
+            LazyVGrid(columns: columns, spacing: 8) {
+                tile("Relay", "Carry text to another chat or channel", "arrow.left.arrow.right") {
+                    Task { store.sheet = .relay(await store.run("return String(window.getSelection())") as? String ?? "") }
+                }
+                tile("New chat", "Message a number you have not saved", "plus.bubble") { store.sheet = .newChat }
+                if whatsapp {
+                    tile(store.cloaked ? "Cloak off" : "Cloak on", "Blur messages until tapped", store.cloaked ? "eye" : "eye.slash") {
+                        store.setCloak(!store.cloaked); store.sheet = nil
+                    }
+                    tile("Transcript", "Copy or share the loaded messages", "doc.plaintext") {
+                        Task {
+                            let text = await store.run("return window.__sbTranscript ? window.__sbTranscript() : ''") as? String ?? ""
+                            if text.isEmpty { store.sheet = nil; store.flash("Open a chat with messages first.") } else { store.sheet = .transcript(text) }
+                        }
+                    }
+                    tile("Save my draft", "Keep what I typed as a quick reply", "tray.and.arrow.down") {
+                        Task {
+                            let text = await store.run("return window.__sbDraft ? window.__sbDraft() : ''") as? String ?? ""
+                            store.sheet = nil
+                            if text.isEmpty { store.flash("Type something in the message box first.") }
+                            else { store.saved.replies.append(Reply(title: String(text.prefix(24)), text: text)); store.flash("Saved to quick replies.") }
+                        }
+                    }
+                    if !chat.isEmpty {
+                        let pinned = store.pins.contains("\(channel)|\(chat)")
+                        tile(pinned ? "Unpin" : "Pin to the deck", "One tap from the deck to this chat", pinned ? "pin.slash" : "pin") {
+                            store.togglePin(channel, chat); store.sheet = nil
+                        }
+                    }
+                }
+                tile("Screen report", "Layout facts for a screen that looks wrong", "ruler") { store.report() }
+                tile("Reload", "Load this channel's page again", "arrow.clockwise") { store.sheet = nil; store.reload(channel) }
+            }
+            if whatsapp {
+                Tag(text: "Style my draft")
+                HStack(spacing: 8) {
+                    ForEach([("Bold", "*"), ("Italic", "_"), ("Strike", "~"), ("Plain type", "`")], id: \.0) { name, mark in
+                        Button(name) {
+                            Task {
+                                let done = await store.run("return window.__sbWrap ? window.__sbWrap(mark) : false", ["mark": mark]) as? Bool ?? false
+                                store.sheet = nil
+                                if !done { store.flash("Type something in the message box first.") }
+                            }
+                        }
+                        .buttonStyle(OutlineStyle())
+                    }
+                }
+                Text("Styles the part of the draft you selected, or all of it.").font(.footnote).foregroundStyle(Palette.muted)
+            }
+        }
+    }
+
+    private func tile(_ title: String, _ sub: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: icon).foregroundStyle(store.accent)
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                Text(sub).font(.caption).foregroundStyle(Palette.muted).multilineTextAlignment(.leading)
+            }
+            .padding(12).frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading).panel()
+        }
+    }
+}
+
+/// A throwaway session of any service.
+struct BurnerSheet: View {
+    @EnvironmentObject var store: Store
+    @State private var address = ""
+    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+    var body: some View {
+        SheetFrame("Burner", tag: "Erased when the app locks or closes") {
+            Text("A burner is a session that is never saved. Sign in, use it, and it is gone from this phone once Switchboard locks or closes. Each service still asks for its own sign-in: WhatsApp and WeChat a code scanned from the phone that holds the account, the others a name and password.")
+                .font(.footnote).foregroundStyle(Palette.muted)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(Service.allCases.filter { $0 != .web }) { service in
+                    Button { store.burner(service) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "flame").foregroundStyle(store.accent)
+                            Text(service.info.name).foregroundStyle(Palette.text)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12).frame(minHeight: 46).panel()
+                    }
+                }
+            }
+            Tag(text: "Any other site")
+            HStack(spacing: 8) {
+                Field(title: "Address, for example discord.com/app", text: $address)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button("Open") { store.burner(.web, address: address) }
+                    .font(.subheadline.weight(.semibold)).frame(width: 64, height: 46).panel(store.accent)
+                    .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
         }
     }
 }
@@ -243,10 +368,15 @@ struct AddChannelSheet: View {
     @State private var color = ""
     @State private var group = "work"
     @State private var removing = false
+    @State private var address = ""
 
     var body: some View {
         SheetFrame(editing.map { "Edit \($0.name)" } ?? (service == .whatsapp ? "Link a WhatsApp line" : "Add \(service.info.name)"), tag: "Sealed in its own profile") {
             Field(title: service == .whatsapp ? "Line name, for example Work" : "Name, for example \(service.info.name) personal", text: $name)
+            if service == .web, editing == nil {
+                Field(title: "Address, for example discord.com/app", text: $address)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            }
             Tag(text: "Tag")
             HStack(spacing: 8) {
                 ForEach(tagColors, id: \.self) { c in
@@ -281,8 +411,9 @@ struct AddChannelSheet: View {
                     .font(.footnote).foregroundStyle(Palette.muted)
             }
             if editing == nil {
-                Button("Add channel") { store.open(store.add(service, name: name, color: color, group: group)) }
+                Button("Add channel") { store.open(store.add(service, name: name, color: color, group: group, address: address)) }
                     .buttonStyle(PrimaryStyle(accent: store.accent))
+                    .disabled(service == .web && address.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .onAppear {
@@ -510,13 +641,15 @@ struct LinkSheet: View {
 struct ReportSheet: View {
     @EnvironmentObject var store: Store
     let text: String
+    var title = "Screen report"
+    var tag = "Layout only // no names or messages"
+    var note = "Sizes, positions and icon names from the open page. Send it along with a screenshot when a screen looks wrong."
 
     var body: some View {
-        SheetFrame("Screen report", tag: "Layout only // no names or messages") {
-            Text("Sizes, positions and icon names from the open page. Send it along with a screenshot when a screen looks wrong.")
-                .font(.footnote).foregroundStyle(Palette.muted)
-            ShareLink(item: text) { Text("Share report") }.buttonStyle(PrimaryStyle(accent: store.accent))
-            Button("Copy") { UIPasteboard.general.string = text; store.sheet = nil; store.flash("Report copied.") }.buttonStyle(OutlineStyle())
+        SheetFrame(title, tag: tag) {
+            Text(note).font(.footnote).foregroundStyle(Palette.muted)
+            ShareLink(item: text) { Text("Share") }.buttonStyle(PrimaryStyle(accent: store.accent))
+            Button("Copy") { UIPasteboard.general.string = text; store.sheet = nil; store.flash("Copied.") }.buttonStyle(OutlineStyle())
             Text(text).font(.mono(10)).foregroundStyle(Palette.muted).lineLimit(14).padding(10).frame(maxWidth: .infinity, alignment: .leading).panel()
         }
     }

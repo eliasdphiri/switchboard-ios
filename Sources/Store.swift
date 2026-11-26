@@ -14,11 +14,17 @@ struct Settings: Codable {
     var plainIcon = false
     var skin = Skin.ice
     var focus = Focus.everything
+    var lockDelay: Double?
+    var cloak: Bool?
+    /// Seconds the app may be away before it locks and burners are wiped.
+    var grace: Double { lockDelay ?? 30 }
 }
 
 enum Sheet: Identifiable {
-    case command, newChat, replies, about
+    case command, newChat, replies, about, burner
     case report(String)
+    case transcript(String)
+    case tools(UUID, String)
     case add(Service)
     case edit(Channel)
     case remind(UUID?, String)
@@ -41,6 +47,11 @@ final class Store: ObservableObject {
     /// Chats cleared from "waiting on you", with the time they were cleared.
     @Published var cleared: [String: Double] { didSet { defaults.set(cleared, forKey: "cleared") } }
     @Published var linked: [UUID: Bool] = [:]
+    /// Chats pinned to the deck, as "channel|chat".
+    @Published var pins: [String] { didSet { defaults.set(pins, forKey: "pins") } }
+    /// True after the lock button, so the lock screen waits for a tap and does not open again at once.
+    @Published var heldLocked = false
+    private var leftAt: Date?
     /// The WhatsApp Web version each linked line is running, for the About screen.
     @Published var webVersion: [UUID: String] = [:]
     /// The pairing code WhatsApp is showing for a line that is not linked yet.
@@ -81,6 +92,7 @@ final class Store: ObservableObject {
         saved = load("saved") ?? Saved()
         settings = load("settings") ?? Settings(faceID: UserDefaults.standard.bool(forKey: "faceID"))
         cleared = UserDefaults.standard.dictionary(forKey: "cleared") as? [String: Double] ?? [:]
+        pins = UserDefaults.standard.stringArray(forKey: "pins") ?? []
         linkedOnce = Set(UserDefaults.standard.stringArray(forKey: "linkedOnce") ?? (load("lines") ?? [Channel]()).map(\.id.uuidString))
         locked = settings.faceID || Passcode.isSet
         Palette.skin = settings.skin
@@ -89,6 +101,7 @@ final class Store: ObservableObject {
     // MARK: what the screens show
 
     var accent: Color { settings.skin.color }
+    var cloaked: Bool { settings.cloak ?? false }
     var lockEnabled: Bool { settings.faceID || hasCode }
     var visible: [Channel] {
         if decoy { return channels.filter { decoyIDs.contains($0.id) } }
@@ -155,10 +168,11 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func add(_ service: Service, name: String, color: String, group: String = "work", burner: Bool = false) -> UUID {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
+    func add(_ service: Service, name: String, color: String, group: String = "work", burner: Bool = false, address: String = "") -> UUID {
+        let trimmed = name.trimmingCharacters(in: .whitespaces), site = address.trimmingCharacters(in: .whitespaces)
         let title = trimmed.isEmpty ? service.info.name : String(trimmed.prefix(24))
-        let channel = Channel(name: title, color: color, service: service, group: group, burner: burner || decoy)
+        var channel = Channel(name: title, color: color, service: service, group: group, burner: burner || decoy)
+        if !site.isEmpty { channel.address = site.contains("://") ? site : "https://" + site }
         if decoy { decoyIDs.insert(channel.id) }
         channels.append(channel)
         _ = webView(for: channel)
@@ -179,6 +193,7 @@ final class Store: ObservableObject {
         linkedOnce.remove(id.uuidString)
         saved.followUps.filter { $0.channel == id }.forEach(finish)
         saved.notes.removeAll { $0.channel == id }
+        pins.removeAll { $0.hasPrefix(id.uuidString) }
         guard !burner else { return }
         for _ in 0..<3 {
             if (try? await WKWebsiteDataStore.remove(forIdentifier: id)) != nil { return }
@@ -186,9 +201,26 @@ final class Store: ObservableObject {
         }
     }
 
-    func burner() {
-        let id = add(.whatsapp, name: "Burner", color: "#FF8A8A", burner: true)
-        open(id)
+    /// A throwaway session of any service: never saved, erased when the app locks or closes.
+    func burner(_ service: Service, address: String = "") {
+        open(add(service, name: service == .web ? "Burner site" : "Burner \(service.info.name)", color: "#FF8A8A", burner: true, address: address))
+    }
+
+    /// Runs one of the page's tools in the open channel.
+    @discardableResult
+    func run(_ js: String, _ arguments: [String: Any] = [:]) async -> Any? {
+        guard let view = route.last.flatMap({ views[$0] }) else { return nil }
+        return await view.run(js, arguments)
+    }
+
+    func setCloak(_ on: Bool) {
+        settings.cloak = on
+        views.values.forEach { $0.cloak(on) }
+    }
+
+    func togglePin(_ channel: UUID, _ chat: String) {
+        let key = "\(channel)|\(chat)"
+        if let i = pins.firstIndex(of: key) { pins.remove(at: i) } else { pins.append(key) }
     }
 
     func reload(_ id: UUID) { views[id]?.reloadHome() }
@@ -214,7 +246,7 @@ final class Store: ObservableObject {
     func received(_ id: UUID, _ body: [String: Any]) {
         if let on = body["linked"] as? Bool {
             linked[id] = on
-            if on { code[id] = nil; linkedOnce.insert(id.uuidString) }
+            if on { code[id] = nil; linkedOnce.insert(id.uuidString); views[id]?.cloak(cloaked) }
             views[id]?.fit(linked: on, wide: 0)
         }
         if let version = body["version"] as? String { webVersion[id] = version }
@@ -323,12 +355,25 @@ final class Store: ObservableObject {
     }
 
     func lock() {
-        if lockEnabled { leave() } else { flash("Turn on Face ID or set a passcode in the Vault first.") }
+        if lockEnabled { heldLocked = true; leave() } else { flash("Turn on Face ID or set a passcode in the Vault first.") }
+    }
+
+    /// The app went to the background. It locks now, or after the chosen delay once it comes back.
+    func away() {
+        leftAt = Date()
+        if settings.grace == 0 { leave() }
+    }
+
+    func back() {
+        if let left = leftAt, Date().timeIntervalSince(left) >= settings.grace { leave() }
+        if leftAt != nil { heldLocked = false }
+        leftAt = nil
     }
 
     func unlock(decoy asDecoy: Bool = false) {
         decoy = asDecoy
         locked = false
+        heldLocked = false
         guard let a = arrival, !asDecoy else { return }
         arrival = nil
         arrive(channel: a.0, chat: a.1, message: a.2)
@@ -347,6 +392,7 @@ final class Store: ObservableObject {
         for id in channels.map(\.id) { await remove(id) }
         saved = Saved()
         cleared = [:]
+        pins = []
         settings = Settings()
         setCode(nil, decoy: false)
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()

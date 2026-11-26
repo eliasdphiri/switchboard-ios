@@ -20,6 +20,7 @@ struct DeckView: View {
                 empty
             } else {
                 strip
+                pinned
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         waitingPanel
@@ -58,6 +59,32 @@ struct DeckView: View {
                 chip("\(store.totalUnread)", "All", store.accent, filled: true) {}
                 ForEach(store.visible) { c in
                     chip("\(store.unread[c.id] ?? 0)", c.short, Color(hex: c.color), filled: false) { store.open(c.id) }
+                }
+            }
+        }
+    }
+
+    /// Chats pinned to the deck: one tap opens them.
+    @ViewBuilder
+    private var pinned: some View {
+        let live = store.pins.compactMap { key -> (UUID, String)? in
+            let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let id = UUID(uuidString: parts[0]), store.visible.contains(where: { $0.id == id }) else { return nil }
+            return (id, parts[1])
+        }
+        if !live.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(live, id: \.1) { id, chat in
+                        Button { store.open(id, chat: chat) } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(store.color(id))
+                                Text(chat).font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                            }
+                            .padding(.horizontal, 10).frame(minHeight: 36).panel()
+                        }
+                        .contextMenu { Button("Unpin") { store.togglePin(id, chat) } }
+                    }
                 }
             }
         }
@@ -148,7 +175,7 @@ struct FeedRow: View {
                 Mark(text: initials(item.chat), color: store.color(item.channel))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.chat).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                    Text(item.preview).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1)
+                    Text(item.preview).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1).blur(radius: store.cloaked ? 5 : 0)
                 }
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 5) {
@@ -159,6 +186,9 @@ struct FeedRow: View {
             .frame(minHeight: 62)
             .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
         }
+        .contextMenu {
+            Button(store.pins.contains(item.key) ? "Unpin from the deck" : "Pin to the deck") { store.togglePin(item.channel, item.chat) }
+        }
     }
 }
 
@@ -168,6 +198,7 @@ struct ChannelScreen: View {
     let id: UUID
     @State private var translating = false
     @State private var translateText = ""
+    @State private var translatingDraft = false
     @State private var typing = false
     @State private var ownPage = false
 
@@ -227,7 +258,13 @@ struct ChannelScreen: View {
                 .accessibilityLabel("Reload")
             }
         }
-        .translationPresentation(isPresented: $translating, text: translateText)
+        .translationPresentation(isPresented: $translating, text: translateText, replacementAction: swapDraft)
+    }
+
+    /// When it is my own draft being translated, the sheet offers to put the translation in its place.
+    private var swapDraft: ((String) -> Void)? {
+        guard translatingDraft else { return nil }
+        return { text in Task { _ = await store.run("return window.__sbSetDraft(text)", ["text": text]) } }
     }
 
     /// Tap goes back to the chat list. Hold for reload and the screen report.
@@ -297,15 +334,17 @@ struct ChannelScreen: View {
             tool("Note", "note.text") {
                 if chatName.isEmpty { store.flash("Open a chat first.") } else { store.sheet = .dossier(id, chatName) }
             }
-            tool("Relay", "arrow.left.arrow.right") {
-                Task { store.sheet = .relay(await selection()) }
-            }
+            // My draft if I have typed one (the sheet can then replace it), else the selection, else the last message received.
             tool("Translate", "character.bubble") {
                 Task {
-                    let text = await selection(orLast: true)
-                    if text.isEmpty { store.flash("Nothing to translate yet. Select some text, then tap Translate.") } else { translateText = text; translating = true }
+                    let draft = await store.run("return window.__sbDraft ? window.__sbDraft() : ''") as? String ?? ""
+                    var text = draft
+                    if text.isEmpty { text = await selection(orLast: true) }
+                    translatingDraft = !draft.isEmpty
+                    if text.isEmpty { store.flash("Nothing to translate yet. Type a draft or open a chat with a message.") } else { translateText = text; translating = true }
                 }
             }
+            tool("More", "square.grid.2x2") { store.sheet = .tools(id, chatName) }
             if typing {
                 tool("Hide keyboard", "keyboard.chevron.compact.down") {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

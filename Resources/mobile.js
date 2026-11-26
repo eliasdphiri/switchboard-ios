@@ -11,6 +11,8 @@
     [data-sb-up] { min-width: 0 !important; max-width: 100vw !important; width: 100% !important; min-height: 0 !important; }
     [data-sb-row] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; min-height: 0 !important; }
     [data-sb-low] { min-height: 0 !important; }
+    [data-sb-narrow] { width: 100vw !important; min-width: 0 !important; max-width: 100vw !important; box-sizing: border-box !important; }
+    html[data-sb-cloak] #main .message-in:not([data-sb-seen]), html[data-sb-cloak] #main .message-out:not([data-sb-seen]) { filter: blur(9px) !important; }
     html[data-sb-mode="chat"] #main header, [data-sb-extra][data-sb-open] header { padding-left: 46px !important; }
     [data-sb-row] > * { flex: 0 0 auto !important; min-width: 0 !important; max-width: 100vw !important; }
     [data-sb-row] > [data-sb-rail] { min-width: 56px !important; }
@@ -126,6 +128,39 @@
     fitted = main || false;
   }
 
+  // Keeps WhatsApp's floating layers on the screen: pickers, menus and dialogs it places for a wide desktop window.
+  // A layer partly off the left or right edge is narrowed to the screen if it is too wide, then moved back in.
+  // Content that a container clips on purpose (a sideways strip) is left alone unless it floats above the page.
+  function fitLayers(first) {
+    const row = document.querySelector('[data-sb-row]');
+    if (!row) return;
+    const roots = [];
+    for (let up = row; up.parentElement && up !== document.body; up = up.parentElement) roots.push(...[...up.parentElement.children].filter(s => s !== up));
+    for (const pane of row.querySelectorAll(':scope > [data-sb-main], :scope > [data-sb-side]')) roots.push(...pane.children);
+    let seen = 0, moved = false;
+    const visit = (e, depth, clipped) => {
+      if (++seen > 600 || depth > 10 || e.localName === 'script' || e.localName === 'style') return;
+      const s = getComputedStyle(e);
+      if (s.display === 'none') return;
+      let r = e.getBoundingClientRect();
+      const was = e.__sbShift || 0, floats = s.position === 'absolute' || s.position === 'fixed';
+      const partlyOn = r.width > 40 && r.height > 40 && r.right > 40 && r.left < innerWidth - 40 && s.visibility !== 'hidden';
+      if (partlyOn && (!clipped || floats) && ('sbNarrow' in e.dataset || was || r.left < -1 || r.right > innerWidth + 1)) {
+        if (r.width > innerWidth + 1) { e.dataset.sbNarrow = ''; r = e.getBoundingClientRect(); }
+        const left = r.left - was, right = r.right - was;
+        const shift = Math.round(left < 0 ? -left : right > innerWidth ? Math.max(innerWidth - right, -left) : 0);
+        if (shift !== was) e.style.setProperty('translate', shift ? shift + 'px 0' : '');
+        e.__sbShift = shift;
+        if (shift || 'sbNarrow' in e.dataset) moved = true;
+        clipped = false;   // what sits inside a layer I resized may need the same help
+      } else if (s.overflowX !== 'visible') clipped = true;
+      if (e.childElementCount <= 24) for (const c of e.children) visit(c, depth + 1, clipped);
+    };
+    for (const e of roots) visit(e, 0, false);
+    // Layers slide and fade in. Look again once they have settled.
+    if (first && moved) for (const wait of [400, 1200]) setTimeout(fitLayers, wait);
+  }
+
   function update() {
     if (!document.head) return;
     if (!style.isConnected) document.head.appendChild(style);
@@ -143,6 +178,7 @@
     if (hasMain && (!hadMain || mode === 'chat')) setMode('chat');
     if (!hasMain) setMode('list');
     hadMain = hasMain;
+    fitLayers(true);
   }
 
   // Chat list rows, newest first, as WhatsApp shows them.
@@ -241,6 +277,9 @@
   setInterval(() => { update(); scan(); }, 4000);
 
   document.addEventListener('click', e => {
+    // Cloak on: tapping a blurred message shows it for eight seconds.
+    const hidden = 'sbCloak' in root.dataset && e.target.closest?.('#main .message-in, #main .message-out');
+    if (hidden && !('sbSeen' in hidden.dataset)) { hidden.dataset.sbSeen = ''; setTimeout(() => delete hidden.dataset.sbSeen, 8000); }
     // Tapping a chat in the list opens it, even when WhatsApp reuses the open pane.
     if (e.target.closest?.('#side [role="listitem"], #side [role="row"]')) {
       setTimeout(() => { if (document.getElementById('main')) setMode('chat'); }, 300);
@@ -309,6 +348,33 @@
     return (all[all.length - 1]?.innerText || '').trim();
   };
 
+  // Called by the app's tools. Cloak blurs the messages in a chat until tapped.
+  window.__sbCloak = on => flag(root, 'sbCloak', !!on);
+  const draftBox = () => document.querySelector('#main footer [contenteditable="true"]');
+  window.__sbDraft = () => (draftBox()?.innerText || '').trim();
+  window.__sbSetDraft = text => {
+    const box = draftBox();
+    if (!box) return false;
+    box.focus();
+    document.execCommand('selectAll');
+    return document.execCommand('insertText', false, text);
+  };
+  // Wraps the selected part of the draft, or all of it, in WhatsApp's marks: * bold, _ italic, ~ strike, ` plain type.
+  window.__sbWrap = mark => {
+    const box = draftBox();
+    if (!box) return false;
+    box.focus();
+    if (!String(getSelection())) document.execCommand('selectAll');
+    const text = String(getSelection());
+    return !!text && document.execCommand('insertText', false, mark + text + mark);
+  };
+  // The messages loaded in the open chat, as plain lines with WhatsApp's own time and name in front.
+  window.__sbTranscript = () => [...document.querySelectorAll('#main .message-in, #main .message-out')].map(m => {
+    const text = (m.querySelector('.selectable-text')?.innerText || '').trim();
+    const head = m.querySelector('[data-pre-plain-text]')?.getAttribute('data-pre-plain-text') || (m.classList.contains('message-out') ? 'Me: ' : title + ': ');
+    return text ? head + text : '';
+  }).filter(Boolean).join('\n');
+
   // Called by the screen report: layout facts for fixing screen problems. Sizes, tags and icon names only, no names or message text.
   window.__sbReport = () => {
     const box = e => {
@@ -324,13 +390,14 @@
     for (let e = edit; e && e.id !== 'main' && chain.length < 9; e = e.parentElement) chain.push(box(e));
     const r = edit?.getBoundingClientRect();
     return JSON.stringify({
-      build: 6, mode, linked, web: webVersion, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
+      build: 7, mode, linked, web: webVersion, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
       view: [innerWidth, innerHeight, screen.width, root.scrollWidth, root.scrollHeight, Math.round(scrollY), devicePixelRatio],
       above: [...document.querySelectorAll('[data-sb-up]')].map(box),
       viewport: document.querySelector('meta[name="viewport"]')?.content, focus: document.activeElement?.localName,
       panes: paneRow ? [...paneRow.children].map(box) : [], rows: rows().length,
       firstRow: first ? [...first.querySelectorAll('*')].slice(0, 14).map(box) : [],
       listIcons: icons('#side'), boxIcons: icons('#main footer'), messageBox: chain,
+      moved: [...document.querySelectorAll('[data-sb-narrow], [style*="translate"]')].slice(0, 12).map(box),
       onTopOfBox: r ? document.elementsFromPoint(r.x + r.width / 2, r.y + r.height / 2).slice(0, 5).map(box) : []
     });
   };

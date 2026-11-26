@@ -84,12 +84,12 @@ struct NetworkView: View {
                         .foregroundStyle(Palette.muted)
                     }
                 }
-                Button { store.burner() } label: {
+                Button { store.sheet = .burner } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "flame").foregroundStyle(store.accent)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Open a burner line").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
-                            Text("A WhatsApp line that wipes itself when you lock or leave").font(.caption).foregroundStyle(Palette.muted)
+                            Text("Open a burner").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                            Text("Any service or site, erased when the app locks").font(.caption).foregroundStyle(Palette.muted)
                         }
                         Spacer()
                     }
@@ -147,7 +147,22 @@ struct VaultView: View {
                 Tag(text: "Everything stays on this phone", color: store.accent)
                 Text("Vault").font(.head(30))
                 VStack(spacing: 0) {
-                    toggle("Face ID unlock", "Locks the moment you leave the app", faceID)
+                    toggle("Face ID unlock", "Opens by itself when you come back and it sees you", faceID)
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Lock after leaving", "Away for less than this and the app is still open when you return")
+                        HStack(spacing: 0) {
+                            ForEach([("At once", 0.0), ("30 s", 30), ("2 min", 120), ("10 min", 600)], id: \.1) { name, seconds in
+                                Button(name) { store.settings.lockDelay = seconds }
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(store.settings.grace == seconds ? Palette.bg : Palette.muted)
+                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .background(store.settings.grace == seconds ? store.accent : Color.clear)
+                            }
+                        }
+                        .overlay(Rectangle().strokeBorder(Palette.line))
+                    }
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
                     if !store.decoy {
                         action("App passcode", "Six digits, with or instead of Face ID", store.hasCode ? "Remove" : "Set") {
                             if store.hasCode { store.setCode(nil, decoy: false) } else { store.sheet = .passcode(decoy: false) }
@@ -159,6 +174,8 @@ struct VaultView: View {
                         }
                     }
                     toggle("Screen shield", "Hides chats in the app switcher and while recording", $store.settings.screenShield)
+                    toggle("Cloak messages", "Blurs messages in a chat and previews on the deck until tapped",
+                           Binding(get: { store.cloaked }, set: { store.setCloak($0) }))
                     toggle("Link check", "Shows where a link really goes before it opens", $store.settings.linkCheck)
                     toggle("Block trackers in social and mail", "Takes effect the next time the app starts", $store.settings.blockTrackers)
                     toggle("Clear the clipboard after 60 seconds", "For anything copied while the app is open", $store.settings.clearClipboard)

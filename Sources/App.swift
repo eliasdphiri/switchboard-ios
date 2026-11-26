@@ -23,7 +23,7 @@ struct SwitchboardApp: App {
             .tint(store.accent)
             .onAppear { store.start() }
             .onChange(of: phase) { _, now in
-                if now == .background { store.leave() }
+                if now == .background { store.away() } else if now == .active { store.back() }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { note in
                 captured = (note.object as? UIScreen)?.isCaptured ?? false
@@ -137,7 +137,7 @@ struct LockView: View {
         .onAppear {
             pulse = true
             usePad = !store.settings.faceID
-            if phase == .active { faceID() }
+            if phase == .active, !store.heldLocked { faceID() }
         }
         .onChange(of: phase) { _, now in
             if now == .active, !usePad { faceID() }
@@ -163,9 +163,16 @@ struct LockView: View {
         authenticate(.deviceOwnerAuthenticationWithBiometrics)
     }
 
-    private func authenticate(_ policy: LAPolicy) {
-        LAContext().evaluatePolicy(policy, localizedReason: "Unlock Switchboard") { ok, _ in
-            if ok { Task { @MainActor in store.unlock() } }
+    /// iOS sometimes cancels a check made the instant the app comes forward, so a cancelled check is tried once more.
+    private func authenticate(_ policy: LAPolicy, again: Bool = true) {
+        LAContext().evaluatePolicy(policy, localizedReason: "Unlock Switchboard") { ok, error in
+            let cancelled = [LAError.Code.systemCancel, .appCancel, .notInteractive].contains((error as? LAError)?.code ?? .userCancel)
+            Task { @MainActor in
+                if ok { store.unlock(); return }
+                guard again, cancelled else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                if store.locked { authenticate(policy, again: false) }
+            }
         }
     }
 }

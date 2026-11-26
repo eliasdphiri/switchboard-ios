@@ -1,7 +1,7 @@
 import Foundation
 
 enum Service: String, Codable, CaseIterable, Identifiable {
-    case whatsapp, telegram, instagram, x, linkedin, facebook, gmail, outlook
+    case whatsapp, telegram, wechat, messenger, instagram, x, linkedin, facebook, gmail, outlook, web
     var id: String { rawValue }
 
     /// Name, short tag, start page, and the sites that count as "inside" the service.
@@ -9,6 +9,9 @@ enum Service: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .whatsapp: return ("WhatsApp", "WA", "https://web.whatsapp.com/", ["whatsapp.com", "whatsapp.net"])
         case .telegram: return ("Telegram", "TG", "https://web.telegram.org/a/", ["telegram.org"])
+        case .wechat: return ("WeChat", "WC", "https://web.wechat.com/", ["wechat.com", "qq.com"])
+        case .messenger: return ("Messenger", "MS", "https://www.messenger.com/", ["messenger.com", "facebook.com"])
+        case .web: return ("Other site", "WEB", "https://duckduckgo.com/", [])
         case .instagram: return ("Instagram", "IG", "https://www.instagram.com/", ["instagram.com", "facebook.com", "cdninstagram.com"])
         case .x: return ("X", "X", "https://x.com/home", ["x.com", "twitter.com"])
         case .linkedin: return ("LinkedIn", "IN", "https://www.linkedin.com/feed/", ["linkedin.com"])
@@ -17,7 +20,9 @@ enum Service: String, Codable, CaseIterable, Identifiable {
         case .outlook: return ("Outlook", "OL", "https://outlook.live.com/mail/", ["live.com", "office.com", "microsoft.com", "microsoftonline.com"])
         }
     }
-    var isMessaging: Bool { self == .whatsapp || self == .telegram }
+    var isMessaging: Bool { [.whatsapp, .telegram, .wechat, .messenger].contains(self) }
+    /// Built for a computer screen: loaded as a desktop page, then fitted to the phone.
+    var desktop: Bool { [.whatsapp, .wechat, .messenger].contains(self) }
 }
 
 struct Channel: Identifiable, Encodable, Equatable, Hashable {
@@ -27,6 +32,10 @@ struct Channel: Identifiable, Encodable, Equatable, Hashable {
     var service = Service.whatsapp
     var group = "work"
     var burner = false
+    /// Start page for an "Other site" channel.
+    var address: String?
+
+    var home: URL { URL(string: address ?? service.info.home) ?? URL(string: "https://duckduckgo.com/")! }
 
     /// Short enough for a chip: "CAT S62 Pro" gives "CAT S62", a phone number gives its last four digits.
     var short: String {
@@ -46,6 +55,7 @@ extension Channel: Decodable {
         color = try c.decode(String.self, forKey: .color)
         service = try c.decodeIfPresent(Service.self, forKey: .service) ?? .whatsapp
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? "work"
+        address = try c.decodeIfPresent(String.self, forKey: .address)
         burner = false
     }
 }

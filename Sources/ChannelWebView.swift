@@ -33,24 +33,31 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     init(channel: Channel, store: Store, rules: WKContentRuleList?) {
         self.channel = channel
         self.store = store
-        home = URL(string: channel.service.info.home)!
-        let whatsapp = channel.service == .whatsapp
+        home = channel.home
+        let whatsapp = channel.service == .whatsapp, desktop = channel.service.desktop
         let config = WKWebViewConfiguration()
         config.websiteDataStore = channel.burner ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: channel.id)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.preferences.isElementFullscreenEnabled = true
-        config.defaultWebpagePreferences.preferredContentMode = whatsapp ? .desktop : .mobile
+        config.defaultWebpagePreferences.preferredContentMode = desktop ? .desktop : .mobile
         let relay = WeakRelay()
         config.userContentController.add(relay, name: "sb")
         if whatsapp {
+            // WhatsApp follows the page's language for its date order and spelling, so it is given the phone's own.
+            let own = (try? JSONSerialization.data(withJSONObject: Locale.preferredLanguages)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            let language = "(() => { const l = \(own); if (!l.length) return; for (const [k, v] of [['language', l[0]], ['languages', l]]) Object.defineProperty(Navigator.prototype, k, { get: () => v, configurable: true }); })();"
+            config.userContentController.addUserScript(WKUserScript(source: language, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             config.userContentController.addUserScript(WKUserScript(source: whatsappFit, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        } else if let rules {
-            config.userContentController.add(rules)
+        } else {
+            if let rules { config.userContentController.add(rules) }
+            // Other pages built for a computer screen report how wide they run, so the app can scale them to fit.
+            let wide = "(() => { let w = 0; setInterval(() => { const s = document.documentElement.scrollWidth; if (s > innerWidth + 8 && s > w) window.webkit.messageHandlers.sb.postMessage({ wide: w = s }); }, 1000); })();"
+            if desktop { config.userContentController.addUserScript(WKUserScript(source: wide, injectionTime: .atDocumentEnd, forMainFrameOnly: true)) }
         }
         super.init(frame: .zero, configuration: config)
         relay.target = self
-        customUserAgent = whatsapp ? desktopAgent : phoneAgent
+        customUserAgent = desktop ? desktopAgent : phoneAgent
         allowsBackForwardNavigationGestures = !whatsapp
         // Holding a message opens WhatsApp's own menu, so the iOS link preview stays out of the way.
         if whatsapp { scrollView.bounces = false; allowsLinkPreview = false; removeKeyboardBar() }
@@ -95,6 +102,12 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
 
     // MARK: tools the app runs inside the page
 
+    func run(_ js: String, _ arguments: [String: Any] = [:]) async -> Any? {
+        try? await callAsyncJavaScript(js, arguments: arguments, contentWorld: .page)
+    }
+
+    func cloak(_ on: Bool) { evaluateJavaScript("window.__sbCloak && window.__sbCloak(\(on))") }
+
     func insert(_ text: String) async -> Bool {
         (try? await callAsyncJavaScript(insertScript, arguments: ["text": text], contentWorld: .page)) as? Bool ?? false
     }
@@ -135,6 +148,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     private func inside(_ url: URL?) -> Bool {
+        if channel.service == .web { return true }
         guard let host = url?.host?.lowercased() else { return false }
         return channel.service.info.hosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }
@@ -213,7 +227,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     // The service's own pages may use the microphone and camera without asking each time. iOS still asks once for the app.
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
                  type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        decisionHandler(inside(URL(string: "https://" + origin.host)) ? .grant : .deny)
+        decisionHandler(channel.service == .web ? .prompt : inside(URL(string: "https://" + origin.host)) ? .grant : .deny)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
