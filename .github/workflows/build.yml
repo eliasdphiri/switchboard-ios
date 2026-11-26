@@ -17,10 +17,6 @@ jobs:
           curl -fsSLO $base/chakrapetch/ChakraPetch-Bold.ttf || true
           curl -fsSLO $base/ibmplexmono/IBMPlexMono-Medium.ttf || true
           ls -la
-      - name: Stamp the build with its date and source commit
-        run: |
-          sed -i '' "s/SBCommit: \"local\"/SBCommit: \"${GITHUB_SHA::7}\"/; s/SBBuilt: \"local\"/SBBuilt: \"$(date -u +%Y-%m-%d)\"/" project.yml
-          grep SB project.yml
       - name: Generate project
         run: brew install xcodegen && xcodegen generate
       - name: Build unsigned app
@@ -28,7 +24,7 @@ jobs:
           set -o pipefail
           xcodebuild -project Switchboard.xcodeproj -scheme Switchboard -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet build 2>&1 | tee build.log
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO SB_COMMIT=${GITHUB_SHA::7} SB_BUILT=$(date -u +%Y-%m-%d) -quiet build 2>&1 | tee build.log
       - name: Package ipa
         run: |
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Switchboard.app Payload/
