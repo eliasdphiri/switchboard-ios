@@ -132,7 +132,7 @@ struct DeckView: View {
     private func status(_ c: Channel) -> String {
         switch store.state[c.id] {
         case .failed: return "Offline, retrying"
-        case .ready: return store.linked[c.id] == false ? "Not linked yet. Open to scan the code" : ((store.unread[c.id] ?? 0) > 0 ? "New activity" : "Up to date")
+        case .ready: return store.unlinked(c.id) ? "Not linked yet. Open to scan the code" : ((store.unread[c.id] ?? 0) > 0 ? "New activity" : "Up to date")
         default: return "Loading"
         }
     }
@@ -169,21 +169,24 @@ struct ChannelScreen: View {
     @State private var translating = false
     @State private var translateText = ""
     @State private var typing = false
+    @State private var ownPage = false
 
     private var chatName: String { store.openChat[id] ?? "" }
     private var chatOpen: Bool { store.openChat[id] != nil }
-    private var unlinked: Bool { store.linked[id] == false }
+    private var unlinked: Bool { store.unlinked(id) }
     /// A WhatsApp chat is open: WhatsApp's own header is the only bar, with the back button laid over its left end.
     private var bare: Bool { chatOpen && store.channel(id)?.service == .whatsapp }
 
     var body: some View {
         VStack(spacing: 0) {
             if let channel = store.channel(id) {
-                if unlinked { hint }
+                if unlinked && ownPage {
+                    Button("Back to the code only") { ownPage = false }.buttonStyle(OutlineStyle()).padding(8)
+                }
                 ZStack(alignment: .topLeading) {
                     WebHost(web: store.webView(for: channel))
-                    if store.state[id] == .failed { offline }
-                    if bare { back.padding(.leading, 2).padding(.top, 8 * store.settings.zoom) }
+                    if store.state[id] == .failed { offline } else if unlinked && !ownPage { pair }
+                    if bare { back.padding(.leading, 2).padding(.top, 8) }
                 }
                 if let text = store.pendingText { pending(text) }
                 if !unlinked { tools }
@@ -238,10 +241,34 @@ struct ChannelScreen: View {
         .foregroundStyle(store.accent).accessibilityLabel("Back to chats")
     }
 
-    private var hint: some View {
-        Text("To link: on the phone that holds this number open WhatsApp, Settings, Linked devices, Link a device, then scan the code below. Pinch to zoom if the code is small.")
-            .font(.caption).foregroundStyle(Palette.muted)
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Palette.panel)
+    /// Shown in place of WhatsApp's pairing page: its code at full size, and the three steps.
+    private var pair: some View {
+        VStack(spacing: 16) {
+            Tag(text: "Link this line", color: store.accent)
+            Group {
+                if let code = store.code[id] {
+                    Image(uiImage: code).interpolation(.none).resizable().scaledToFit().padding(14).background(Color.white)
+                } else {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(store.accent)
+                        Text("Waiting for WhatsApp's code").font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).panel()
+                }
+            }
+            .frame(width: 290, height: 290)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("1. On the phone that holds this number, open WhatsApp.")
+                Text("2. Go to Settings, Linked devices, Link a device.")
+                Text("3. Point that phone at this code.")
+            }
+            .font(.subheadline).foregroundStyle(Palette.text).frame(maxWidth: .infinity, alignment: .leading)
+            Text("The code renews by itself. Chats appear here as soon as the phone accepts it.").font(.footnote).foregroundStyle(Palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+            Button("Show WhatsApp's own page") { ownPage = true }.buttonStyle(OutlineStyle())
+        }
+        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
     }
 
     private var offline: some View {

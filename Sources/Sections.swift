@@ -164,14 +164,6 @@ struct VaultView: View {
                     toggle("Clear the clipboard after 60 seconds", "For anything copied while the app is open", $store.settings.clearClipboard)
                     toggle("Plain app icon", "Swaps the icon for one that gives nothing away",
                            Binding(get: { store.settings.plainIcon }, set: { store.setPlainIcon($0) }))
-                    HStack(spacing: 0) {
-                        label("Text size in WhatsApp lines", "100% is WhatsApp Web's own size")
-                        Spacer()
-                        Button { store.setZoom(-0.1) } label: { Image(systemName: "minus").frame(width: 40, height: 44) }.accessibilityLabel("Smaller text")
-                        Text("\(Int((store.settings.zoom * 100).rounded()))%").font(.mono(13)).foregroundStyle(Palette.text).frame(width: 50)
-                        Button { store.setZoom(0.1) } label: { Image(systemName: "plus").frame(width: 40, height: 44) }.accessibilityLabel("Larger text")
-                    }
-                    .foregroundStyle(store.accent).padding(.horizontal, 12).frame(minHeight: 58)
                 }
                 .panel()
                 panic

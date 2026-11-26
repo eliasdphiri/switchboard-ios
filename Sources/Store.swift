@@ -14,9 +14,6 @@ struct Settings: Codable {
     var plainIcon = false
     var skin = Skin.ice
     var focus = Focus.everything
-    var textSize: Double?
-    /// Page scale for WhatsApp lines. A little above 1 brings the web page close to the size of the phone app.
-    var zoom: Double { textSize ?? 1.1 }
 }
 
 enum Sheet: Identifiable {
@@ -44,6 +41,10 @@ final class Store: ObservableObject {
     /// Chats cleared from "waiting on you", with the time they were cleared.
     @Published var cleared: [String: Double] { didSet { defaults.set(cleared, forKey: "cleared") } }
     @Published var linked: [UUID: Bool] = [:]
+    /// The pairing code WhatsApp is showing for a line that is not linked yet.
+    @Published var code: [UUID: UIImage] = [:]
+    /// Lines that have been linked at least once, so a slow start is not mistaken for a line that needs pairing.
+    private var linkedOnce: Set<String> { didSet { defaults.set(Array(linkedOnce), forKey: "linkedOnce") } }
     /// Colour of the open chat's own header, so the status bar area can match it.
     @Published var bar: [UUID: Color] = [:]
     /// Whose message was last in a chat, as read while that chat was open.
@@ -78,6 +79,7 @@ final class Store: ObservableObject {
         saved = load("saved") ?? Saved()
         settings = load("settings") ?? Settings(faceID: UserDefaults.standard.bool(forKey: "faceID"))
         cleared = UserDefaults.standard.dictionary(forKey: "cleared") as? [String: Double] ?? [:]
+        linkedOnce = Set(UserDefaults.standard.stringArray(forKey: "linkedOnce") ?? (load("lines") ?? [Channel]()).map(\.id.uuidString))
         locked = settings.faceID || Passcode.isSet
         Palette.skin = settings.skin
     }
@@ -114,6 +116,10 @@ final class Store: ObservableObject {
         decoy ? [] : saved.notes.filter { $0.channel == channel && $0.chat == chat }
     }
     func channel(_ id: UUID) -> Channel? { channels.first { $0.id == id } }
+    /// A WhatsApp line that still needs its pairing code scanned.
+    func unlinked(_ id: UUID) -> Bool {
+        channel(id)?.service == .whatsapp && (linked[id] == false || (linked[id] == nil && !linkedOnce.contains(id.uuidString)))
+    }
     func color(_ id: UUID) -> Color { Color(hex: channel(id)?.color ?? "#C9D1D9") }
 
     // MARK: start-up
@@ -167,7 +173,8 @@ final class Store: ObservableObject {
         views.removeValue(forKey: id)?.teardown()
         route.removeAll { $0 == id }
         channels.removeAll { $0.id == id }
-        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil; bar[id] = nil
+        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil; bar[id] = nil; code[id] = nil
+        linkedOnce.remove(id.uuidString)
         saved.followUps.filter { $0.channel == id }.forEach(finish)
         saved.notes.removeAll { $0.channel == id }
         guard !burner else { return }
@@ -180,11 +187,6 @@ final class Store: ObservableObject {
     func burner() {
         let id = add(.whatsapp, name: "Burner", color: "#FF8A8A", burner: true)
         open(id)
-    }
-
-    func setZoom(_ step: Double) {
-        settings.textSize = min(1.5, max(0.8, ((settings.zoom + step) * 10).rounded() / 10))
-        for view in views.values where view.channel.service == .whatsapp { view.pageZoom = settings.zoom }
     }
 
     func reload(_ id: UUID) { views[id]?.reloadHome() }
@@ -208,7 +210,14 @@ final class Store: ObservableObject {
 
     /// Called by a channel's page: whether it is linked, which chat is open, who spoke last in it, and what its chat list shows.
     func received(_ id: UUID, _ body: [String: Any]) {
-        if let on = body["linked"] as? Bool { linked[id] = on }
+        if let on = body["linked"] as? Bool {
+            linked[id] = on
+            if on { code[id] = nil; linkedOnce.insert(id.uuidString) }
+            views[id]?.fit(linked: on, wide: 0)
+        }
+        if let wide = body["wide"] as? Double, linked[id] != true { views[id]?.fit(linked: false, wide: wide) }
+        if let picture = body["qr"] as? String, let comma = picture.firstIndex(of: ","),
+           let data = Data(base64Encoded: String(picture[picture.index(after: comma)...])) { code[id] = UIImage(data: data) }
         if let chat = body["chat"] as? Bool { openChat[id] = chat ? (body["title"] as? String ?? "") : nil }
         if let rgb = body["bar"] as? String {
             let n = rgb.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }

@@ -32,7 +32,7 @@ jobs:
       - name: Publish the result to the builds branch
         if: always()
         run: |
-          { grep -E "error:" build.log | sed "s#$PWD/##" | sort -u | head -200; ls Resources/Fonts; } > errors.txt 2>&1 || true
+          { grep -E "error:|nearly matches|MediaCapture" build.log | sed "s#$PWD/##" | sort -u | head -200; ls Resources/Fonts; } > errors.txt 2>&1 || true
           git config user.name "$(git log -1 --format=%an)" && git config user.email "$(git log -1 --format=%ae)"
           git switch --orphan builds && { git rm -rqf --cached . || true; } && git clean -fdqx -e Switchboard.ipa -e errors.txt
           git add -A && git commit -qm "Build ${GITHUB_SHA::7}" && git push -fq origin builds

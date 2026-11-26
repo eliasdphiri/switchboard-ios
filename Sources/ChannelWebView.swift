@@ -51,7 +51,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         relay.target = self
         customUserAgent = whatsapp ? desktopAgent : phoneAgent
         allowsBackForwardNavigationGestures = !whatsapp
-        if whatsapp { pageZoom = store.settings.zoom; removeKeyboardBar() }
+        if whatsapp { scrollView.bounces = false; removeKeyboardBar() }
         scrollView.alwaysBounceHorizontal = false
         navigationDelegate = self
         uiDelegate = self
@@ -80,6 +80,15 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         navigationDelegate = nil
         uiDelegate = nil
         removeFromSuperview()
+    }
+
+    /// Linked: the page stays locked to the screen, with no stray scroll or zoom. Pairing page: scaled down so its whole width shows.
+    func fit(linked: Bool, wide: Double) {
+        scrollView.isScrollEnabled = !linked
+        scrollView.pinchGestureRecognizer?.isEnabled = !linked
+        let width = bounds.width > 0 ? bounds.width : UIScreen.main.bounds.width
+        pageZoom = linked || wide <= width ? 1 : width / wide
+        if linked { scrollView.setZoomScale(1, animated: false); scrollView.setContentOffset(.zero, animated: false) }
     }
 
     // MARK: tools the app runs inside the page
@@ -197,9 +206,10 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         return nil
     }
 
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        inside(URL(string: "https://" + origin.host)) ? .grant : .deny
+    // The service's own pages may use the microphone and camera without asking each time. iOS still asks once for the app.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(inside(URL(string: "https://" + origin.host)) ? .grant : .deny)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {

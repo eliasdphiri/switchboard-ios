@@ -12,8 +12,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.switchboard.mobile
-        MARKETING_VERSION: "2.0.2"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "2.0.3"
+        CURRENT_PROJECT_VERSION: "5"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

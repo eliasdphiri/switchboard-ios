@@ -27,7 +27,7 @@
   style.textContent = css;
   const flag = (e, name, on) => { if (on !== (name in e.dataset)) on ? e.dataset[name] = '' : delete e.dataset[name]; };
   const count = e => e.querySelectorAll('*').length;
-  let mode = '', title = '', hadMain = false, linked = null, fitted = null, pairWidth = 0, lastFeed = '', lastSeen = '';
+  let mode = '', title = '', hadMain = false, linked = null, fitted = null, pairWidth = 0, lastCode = '', lastFeed = '', lastSeen = '';
 
   function chatTitle() {
     const head = document.querySelector('#main header');
@@ -44,15 +44,29 @@
     post({ chat: next === 'chat', title: name, bar: head ? getComputedStyle(head).backgroundColor : '' });
   }
 
-  // Linked: lock the page to the phone's width. Pairing code on screen: show the whole page and allow pinch zoom.
+  // Linked: lock the page to the phone's width. Pairing page: leave zoom free, and tell the app how wide the page runs so it can scale it to fit.
   function viewport(side) {
     let m = document.querySelector('meta[name="viewport"]');
     if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
-    if (!side && document.querySelector('canvas') && root.scrollWidth > innerWidth + 8) pairWidth = Math.max(pairWidth, root.scrollWidth);
-    const want = side ? 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'
-      : pairWidth ? 'width=' + pairWidth : 'width=device-width, initial-scale=1';
+    const want = side ? 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no' : 'width=device-width, initial-scale=1';
     if (m.content !== want) m.content = want;
+    if (!side && linked === false && root.scrollWidth > innerWidth + 8 && root.scrollWidth > pairWidth) post({ wide: pairWidth = root.scrollWidth });
   }
+
+  // Pairing page: hands the pairing code picture to the app, which shows it full size. Runs again whenever WhatsApp renews the code.
+  function pairingCode() {
+    if (linked !== false) return;
+    const code = [...document.querySelectorAll('canvas')].find(c => c.width >= 100 && c.width === c.height);
+    const ctx = code?.getContext('2d');
+    if (!ctx) return;
+    const px = ctx.getImageData(0, 0, code.width, code.height).data;
+    let dark = 0;
+    for (let i = 0; i < px.length; i += 16) if (px[i + 3] > 128 && px[i] < 128) dark++;
+    if (dark < px.length / 16 / 10) return;   // not drawn yet
+    const qr = code.toDataURL('image/png');
+    if (qr !== lastCode) post({ qr: lastCode = qr });
+  }
+  setInterval(pairingCode, 1500);
 
   // WhatsApp offers its App Store app first on a phone. Skip that page once and go on to the pairing code.
   function skipDownloadPage() {
@@ -115,9 +129,10 @@
     if (!document.head) return;
     if (!style.isConnected) document.head.appendChild(style);
     const side = document.getElementById('side');
-    const state = side ? true : (skipDownloadPage() || document.querySelector('canvas')) ? false : null;
+    const state = side ? true : (skipDownloadPage() || document.querySelector('canvas, a[href], button, [role="button"]')) ? false : null;
     if (state !== null && state !== linked) { linked = state; post({ linked }); }
     flag(root, 'sbLinked', !!side);
+    if (side) pairWidth = 0;
     viewport(side);
     if (!side) return;
     label(side);
@@ -282,7 +297,7 @@
     for (let e = edit; e && e.id !== 'main' && chain.length < 9; e = e.parentElement) chain.push(box(e));
     const r = edit?.getBoundingClientRect();
     return JSON.stringify({
-      build: 4, mode, linked, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
+      build: 5, mode, linked, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
       view: [innerWidth, innerHeight, screen.width, root.scrollWidth, root.scrollHeight, Math.round(scrollY), devicePixelRatio],
       above: [...document.querySelectorAll('[data-sb-up]')].map(box),
       viewport: document.querySelector('meta[name="viewport"]')?.content, focus: document.activeElement?.localName,
