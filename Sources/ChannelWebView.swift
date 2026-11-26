@@ -39,6 +39,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         config.websiteDataStore = channel.burner ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: channel.id)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.preferences.isElementFullscreenEnabled = true
         config.defaultWebpagePreferences.preferredContentMode = whatsapp ? .desktop : .mobile
         let relay = WeakRelay()
         config.userContentController.add(relay, name: "sb")
@@ -51,7 +52,8 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         relay.target = self
         customUserAgent = whatsapp ? desktopAgent : phoneAgent
         allowsBackForwardNavigationGestures = !whatsapp
-        if whatsapp { scrollView.bounces = false; removeKeyboardBar() }
+        // Holding a message opens WhatsApp's own menu, so the iOS link preview stays out of the way.
+        if whatsapp { scrollView.bounces = false; allowsLinkPreview = false; removeKeyboardBar() }
         scrollView.alwaysBounceHorizontal = false
         navigationDelegate = self
         uiDelegate = self
@@ -154,6 +156,8 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         if action.shouldPerformDownload { return .download }
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .allow }
         guard scheme == "http" || scheme == "https" else {
+            // A tapped phone number or mail address opens in its own app.
+            if action.navigationType == .linkActivated, ["tel", "mailto", "sms", "facetime", "maps"].contains(scheme) { _ = await UIApplication.shared.open(url) }
             return ["about", "blob", "data"].contains(scheme) ? .allow : .cancel
         }
         // A tapped link that leaves the service goes through the link check, not into this page.

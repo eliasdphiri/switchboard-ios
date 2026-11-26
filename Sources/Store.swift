@@ -17,7 +17,7 @@ struct Settings: Codable {
 }
 
 enum Sheet: Identifiable {
-    case command, newChat, replies
+    case command, newChat, replies, about
     case report(String)
     case add(Service)
     case edit(Channel)
@@ -41,6 +41,8 @@ final class Store: ObservableObject {
     /// Chats cleared from "waiting on you", with the time they were cleared.
     @Published var cleared: [String: Double] { didSet { defaults.set(cleared, forKey: "cleared") } }
     @Published var linked: [UUID: Bool] = [:]
+    /// The WhatsApp Web version each linked line is running, for the About screen.
+    @Published var webVersion: [UUID: String] = [:]
     /// The pairing code WhatsApp is showing for a line that is not linked yet.
     @Published var code: [UUID: UIImage] = [:]
     /// Lines that have been linked at least once, so a slow start is not mistaken for a line that needs pairing.
@@ -173,7 +175,7 @@ final class Store: ObservableObject {
         views.removeValue(forKey: id)?.teardown()
         route.removeAll { $0 == id }
         channels.removeAll { $0.id == id }
-        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil; bar[id] = nil; code[id] = nil
+        unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil; bar[id] = nil; code[id] = nil; webVersion[id] = nil
         linkedOnce.remove(id.uuidString)
         saved.followUps.filter { $0.channel == id }.forEach(finish)
         saved.notes.removeAll { $0.channel == id }
@@ -215,6 +217,7 @@ final class Store: ObservableObject {
             if on { code[id] = nil; linkedOnce.insert(id.uuidString) }
             views[id]?.fit(linked: on, wide: 0)
         }
+        if let version = body["version"] as? String { webVersion[id] = version }
         if let wide = body["wide"] as? Double, linked[id] != true { views[id]?.fit(linked: false, wide: wide) }
         if let picture = body["qr"] as? String, let comma = picture.firstIndex(of: ","),
            let data = Data(base64Encoded: String(picture[picture.index(after: comma)...])) { code[id] = UIImage(data: data) }

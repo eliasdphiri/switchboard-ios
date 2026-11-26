@@ -7,6 +7,7 @@ struct SheetRouter: View {
         case .command: CommandSheet()
         case .newChat: NewChatSheet()
         case .replies: RepliesSheet()
+        case .about: AboutSheet()
         case .report(let text): ReportSheet(text: text)
         case .add(let service): AddChannelSheet(service: service)
         case .edit(let channel): AddChannelSheet(service: channel.service, editing: channel)
@@ -69,6 +70,7 @@ struct CommandSheet: View {
             ("/focus quiet", "Messaging only, no social", { focus(.quiet) }),
             ("/skin", "Switch to the next colour", { nextSkin() }),
             ("/lock", "Lock now", { store.sheet = nil; store.lock() }),
+            ("/about", "Version, history and this phone", { store.sheet = .about }),
             ("/panic", "Go to the panic wipe", { store.sheet = nil; store.tab = 3; store.flash("Hold the panic button for 3 seconds.") }),
         ]
     }

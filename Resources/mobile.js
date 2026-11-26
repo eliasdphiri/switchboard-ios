@@ -22,12 +22,13 @@
     html[data-sb-mode="chat"] [data-sb-extra]:not([data-sb-open]) { display: none !important; }
     html[data-sb-mode="chat"] [data-sb-extra][data-sb-open] { position: fixed !important; inset: 0 !important; width: 100vw !important; z-index: 1000 !important; }
     [role="dialog"], [data-animate-modal-popup], [data-animate-modal-body] { max-width: 100vw !important; }
+    #main .message-in, #main .message-out, #side [role="listitem"], #side [role="row"] { -webkit-touch-callout: none !important; -webkit-user-select: none !important; user-select: none !important; }
   `;
   const style = document.createElement('style');
   style.textContent = css;
   const flag = (e, name, on) => { if (on !== (name in e.dataset)) on ? e.dataset[name] = '' : delete e.dataset[name]; };
   const count = e => e.querySelectorAll('*').length;
-  let mode = '', title = '', hadMain = false, linked = null, fitted = null, pairWidth = 0, lastCode = '', lastFeed = '', lastSeen = '';
+  let mode = '', title = '', hadMain = false, linked = null, fitted = null, pairWidth = 0, lastCode = '', lastFeed = '', lastSeen = '', webVersion = '';
 
   function chatTitle() {
     const head = document.querySelector('#main header');
@@ -135,6 +136,8 @@
     if (side) pairWidth = 0;
     viewport(side);
     if (!side) return;
+    const version = String(window.Debug?.VERSION || '');
+    if (version && version !== webVersion) post({ version: webVersion = version });
     label(side);
     const hasMain = !!document.getElementById('main');
     if (hasMain && (!hadMain || mode === 'chat')) setMode('chat');
@@ -247,6 +250,30 @@
     if (bar && !e.target.closest('button, [role="button"], [contenteditable="true"], input')) bar.querySelector('[contenteditable="true"]')?.focus();
   }, true);
 
+  // Holding a message or a chat opens WhatsApp's own menu for it (reply, react, forward, archive and the rest),
+  // the menu a right-click opens on a computer. The finger must stay still; lifting it does not close the menu again.
+  let hold = 0, held = false, from = null;
+  document.addEventListener('touchstart', e => {
+    clearTimeout(hold);
+    held = false;
+    const target = e.touches.length === 1 && e.target.closest?.('#main .message-in, #main .message-out, #side [role="listitem"], #side [role="row"]') ? e.target : null;
+    if (!target) return;
+    const { clientX, clientY } = from = e.touches[0];
+    hold = setTimeout(() => {
+      held = true;
+      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, view: window, button: 2, buttons: 2, clientX, clientY }));
+    }, 480);
+  }, { capture: true, passive: true });
+  document.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (from && t && Math.hypot(t.clientX - from.clientX, t.clientY - from.clientY) > 10) clearTimeout(hold);
+  }, { capture: true, passive: true });
+  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, e => {
+    clearTimeout(hold);
+    if (held && e.cancelable) e.preventDefault();
+    held = false;
+  }, { capture: true, passive: false });
+
   // Keyboard up or down: the page should fit the room that is left. If it still runs long, keep the message box in view.
   function settle() {
     if (linked !== true) return;
@@ -297,7 +324,7 @@
     for (let e = edit; e && e.id !== 'main' && chain.length < 9; e = e.parentElement) chain.push(box(e));
     const r = edit?.getBoundingClientRect();
     return JSON.stringify({
-      build: 5, mode, linked, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
+      build: 6, mode, linked, web: webVersion, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
       view: [innerWidth, innerHeight, screen.width, root.scrollWidth, root.scrollHeight, Math.round(scrollY), devicePixelRatio],
       above: [...document.querySelectorAll('[data-sb-up]')].map(box),
       viewport: document.querySelector('meta[name="viewport"]')?.content, focus: document.activeElement?.localName,

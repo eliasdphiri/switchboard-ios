@@ -181,6 +181,8 @@ struct VaultView: View {
                 if let expiry = Signing.expiry {
                     Tag(text: "Signed until \(expiry.formatted(date: .abbreviated, time: .omitted)) // alert the day before")
                 }
+                action("About Switchboard", "Version \(AppInfo.version), history, this phone", "Open") { store.sheet = .about }
+                    .panel()
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         }
