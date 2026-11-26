@@ -92,7 +92,7 @@
     let before = true;
     for (const c of row.children) {
       const isSide = c.contains(side), isMain = !!main && c.contains(main);
-      const isRail = before && !isSide && count(c) > 3;
+      const isRail = before && !isSide;
       if (isSide) before = false;
       flag(c, 'sbSide', isSide);
       flag(c, 'sbMain', isMain);
