@@ -32,8 +32,9 @@ final class Store: ObservableObject {
     @Published var state: [UUID: LoadState] = [:]
     @Published var locked: Bool
     @Published var faceID: Bool { didSet { defaults.set(faceID, forKey: "faceID") } }
-    @Published var zoom: Double {
-        didSet { defaults.set(zoom, forKey: "zoom"); views.values.forEach { $0.pageZoom = zoom } }
+    @Published var chatOpen: [UUID: Bool] = [:]
+    @Published var textSize: Double {
+        didSet { defaults.set(textSize, forKey: "textSize"); views.values.forEach { $0.pageZoom = textSize } }
     }
 
     private let defaults = UserDefaults.standard
@@ -43,7 +44,7 @@ final class Store: ObservableObject {
         lines = defaults.data(forKey: "lines").flatMap { try? JSONDecoder().decode([Line].self, from: $0) } ?? []
         faceID = defaults.bool(forKey: "faceID")
         locked = defaults.bool(forKey: "faceID")
-        zoom = defaults.object(forKey: "zoom") as? Double ?? 0.6
+        textSize = defaults.object(forKey: "textSize") as? Double ?? 1.0
     }
 
     var totalUnread: Int { unread.values.reduce(0, +) }
@@ -60,6 +61,7 @@ final class Store: ObservableObject {
     func startAll() { lines.forEach { _ = webView(for: $0) } }
     func reloadAll() { views.values.forEach { $0.reloadHome() } }
     func reload(_ id: UUID) { views[id]?.reloadHome() }
+    func closeChat(_ id: UUID) { views[id]?.evaluateJavaScript("window.__sbBack && window.__sbBack()") }
 
     func add(name: String, color: String) -> UUID {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -79,6 +81,7 @@ final class Store: ObservableObject {
         lines.removeAll { $0.id == id }
         unread[id] = nil
         state[id] = nil
+        chatOpen[id] = nil
         for _ in 0..<3 {
             if (try? await WKWebsiteDataStore.remove(forIdentifier: id)) != nil { return }
             try? await Task.sleep(for: .seconds(1))

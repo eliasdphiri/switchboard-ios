@@ -119,6 +119,7 @@ struct LineRow: View {
 
 struct LineScreen: View {
     @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
     @State var current: UUID
 
     var body: some View {
@@ -138,7 +139,7 @@ struct LineScreen: View {
             if let line = store.line(current) {
                 if line.hint { LinkHint(id: line.id) }
                 ZStack {
-                    WebHost(web: store.webView(for: line)).ignoresSafeArea(.keyboard)
+                    WebHost(web: store.webView(for: line))
                     if store.state[line.id] == .failed { OfflineCard(id: line.id) }
                 }
             } else {
@@ -147,7 +148,14 @@ struct LineScreen: View {
         }
         .background(Palette.bg)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    if store.chatOpen[current] == true { store.closeChat(current) } else { dismiss() }
+                } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel(store.chatOpen[current] == true ? "Back to chats" : "Back to lines")
+            }
             ToolbarItem(placement: .principal) {
                 if let line = store.line(current) {
                     HStack(spacing: 8) {
@@ -288,11 +296,11 @@ struct SettingsSheet: View {
                 }
                 Section {
                     VStack(alignment: .leading) {
-                        Text("Page size: \(Int(store.zoom * 100))%")
-                        Slider(value: $store.zoom, in: 0.4...1.0, step: 0.05)
+                        Text("Text size: \(Int(store.textSize * 100))%")
+                        Slider(value: $store.textSize, in: 0.8...1.3, step: 0.05)
                     }
                 } header: { Text("View") } footer: {
-                    Text("WhatsApp Web is a desktop page. A smaller page size fits more of it on screen; turning the phone sideways also helps.")
+                    Text("Makes WhatsApp's text larger or smaller in every line.")
                 }
                 Section {
                     Toggle("Lock with Face ID", isOn: $store.faceID)

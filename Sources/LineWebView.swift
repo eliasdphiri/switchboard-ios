@@ -2,11 +2,12 @@ import UIKit
 import WebKit
 
 private let home = URL(string: "https://web.whatsapp.com/")!
+private let mobileFit = Bundle.main.url(forResource: "mobile", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
 private let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
 /// One line: the official WhatsApp Web page in its own persistent profile.
 @MainActor
-final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     let lineID: UUID
     private weak var store: Store?
     private var titleWatch: NSKeyValueObservation?
@@ -21,9 +22,15 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.defaultWebpagePreferences.preferredContentMode = .desktop
+        let relay = WeakRelay()
+        config.userContentController.add(relay, name: "sb")
+        config.userContentController.addUserScript(WKUserScript(source: mobileFit, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         super.init(frame: .zero, configuration: config)
         customUserAgent = desktopAgent
-        pageZoom = store.zoom
+        relay.target = self
+        pageZoom = store.textSize
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.contentInsetAdjustmentBehavior = .never
         navigationDelegate = self
         uiDelegate = self
         isOpaque = false
@@ -46,6 +53,7 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
     func teardown() {
         retry?.cancel()
         titleWatch = nil
+        configuration.userContentController.removeScriptMessageHandler(forName: "sb")
         stopLoading()
         navigationDelegate = nil
         uiDelegate = nil
@@ -85,7 +93,16 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
         response.canShowMIMEType ? .allow : .download
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { store?.state[lineID] = .ready }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        store?.state[lineID] = .ready
+        pageZoom = store?.textSize ?? 1
+    }
+
+    // The page script reports whether a chat or the chat list is showing.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let chat = body["chat"] as? Bool else { return }
+        store?.chatOpen[lineID] = chat
+    }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reloadHome() }
@@ -150,5 +167,13 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
         var top = scene?.keyWindow?.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top
+    }
+}
+
+/// Holds the web view weakly, since the page's message handler is kept strongly by WebKit.
+private final class WeakRelay: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
     }
 }
