@@ -1,0 +1,293 @@
+import SwiftUI
+import Translation
+
+/// Home: unread per channel, who is waiting on a reply, and one feed across every channel.
+struct DeckView: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Tag(text: "\(store.totalUnread) unread // \(store.waiting.count) waiting", color: store.accent)
+                    Text("Ops deck").font(.head(30))
+                }
+                Spacer()
+                Button { store.lock() } label: { Image(systemName: "lock").frame(width: 44, height: 44).panel() }
+                    .foregroundStyle(store.accent).accessibilityLabel("Lock now")
+            }
+            if store.visible.isEmpty {
+                empty
+            } else {
+                strip
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        waitingPanel
+                        feedList
+                    }
+                }
+                .refreshable { store.reloadAll() }
+            }
+            Button { store.sheet = .command } label: {
+                HStack(spacing: 8) {
+                    Text(">").foregroundStyle(store.accent)
+                    Text("Type a name or a command").foregroundStyle(Palette.muted)
+                    Spacer()
+                }
+                .font(.mono(14)).padding(.horizontal, 14).frame(minHeight: 48).panel(store.accent)
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Text("No channels yet").font(.head(22))
+            Text("Add your WhatsApp lines and other accounts in Network.")
+                .foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+            Button("Open Network") { store.tab = 2 }.buttonStyle(PrimaryStyle(accent: store.accent))
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var strip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("\(store.totalUnread)", "All", store.accent, filled: true) {}
+                ForEach(store.visible) { c in
+                    chip("\(store.unread[c.id] ?? 0)", String(c.name.prefix(6)), Color(hex: c.color), filled: false) { store.open(c.id) }
+                }
+            }
+        }
+    }
+
+    private func chip(_ count: String, _ label: String, _ color: Color, filled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(count).font(.mono(17))
+                Text(label.uppercased()).font(.mono(10)).tracking(1)
+            }
+            .foregroundStyle(filled ? Palette.bg : Palette.text)
+            .padding(.horizontal, 10).frame(minWidth: 58, minHeight: 56)
+            .background(filled ? color : Palette.panel)
+            .overlay(Rectangle().strokeBorder(filled ? color : Palette.line))
+            .overlay(alignment: .top) { Rectangle().fill(color).frame(height: 2) }
+        }
+    }
+
+    @ViewBuilder
+    private var waitingPanel: some View {
+        if !store.waiting.isEmpty {
+            VStack(spacing: 0) {
+                HStack {
+                    Tag(text: "Waiting on you", color: store.accent)
+                    Spacer()
+                    Tag(text: "Longest first")
+                }
+                .padding(.horizontal, 12).frame(minHeight: 34)
+                ForEach(store.waiting.prefix(3)) { item in
+                    Button { store.open(item.channel, chat: item.chat) } label: {
+                        HStack(spacing: 10) {
+                            Rectangle().fill(store.color(item.channel)).frame(width: 10, height: 10)
+                            Text(item.chat).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                            Spacer()
+                            Tag(text: String(store.channel(item.channel)?.name.prefix(10) ?? ""))
+                            Text(item.waited).font(.mono(13)).foregroundStyle(store.accent)
+                        }
+                        .padding(.horizontal, 12).frame(minHeight: 48)
+                        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+                    }
+                }
+            }
+            .panel()
+        }
+    }
+
+    private var feedList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Tag(text: "Live feed // every channel").padding(.bottom, 6)
+            ForEach(store.items.prefix(40)) { FeedRow(item: $0) }
+            ForEach(store.visible.filter { (store.feed[$0.id] ?? []).isEmpty }) { c in
+                Button { store.open(c.id) } label: {
+                    HStack(spacing: 12) {
+                        Mark(text: c.service.info.tag, color: Color(hex: c.color))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(c.name).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                            Text(status(c)).font(.footnote).foregroundStyle(Palette.muted)
+                        }
+                        Spacer(minLength: 4)
+                        Tag(text: c.service.info.name)
+                        if let n = store.unread[c.id], n > 0 { Count(value: n, color: store.accent) }
+                    }
+                    .frame(minHeight: 62)
+                    .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+                }
+            }
+        }
+    }
+
+    private func status(_ c: Channel) -> String {
+        switch store.state[c.id] {
+        case .failed: return "Offline, retrying"
+        case .ready: return c.hint ? "Open to link" : ((store.unread[c.id] ?? 0) > 0 ? "New activity" : "Up to date")
+        default: return "Loading"
+        }
+    }
+}
+
+struct FeedRow: View {
+    @EnvironmentObject var store: Store
+    let item: FeedItem
+
+    var body: some View {
+        Button { store.open(item.channel, chat: item.chat) } label: {
+            HStack(spacing: 12) {
+                Mark(text: initials(item.chat), color: store.color(item.channel))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.chat).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(item.preview).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 5) {
+                    Tag(text: String(store.channel(item.channel)?.name.prefix(8) ?? "") + " " + item.time)
+                    if item.unread > 0 { Count(value: item.unread, color: store.accent) }
+                }
+            }
+            .frame(minHeight: 62)
+            .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
+        }
+    }
+}
+
+/// One channel open: the service's own page, with the tool strip underneath.
+struct ChannelScreen: View {
+    @EnvironmentObject var store: Store
+    let id: UUID
+    @State private var translating = false
+    @State private var translateText = ""
+
+    private var chatName: String { store.openChat[id] ?? "" }
+    private var chatOpen: Bool { store.openChat[id] != nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let channel = store.channel(id) {
+                if channel.hint { hint }
+                ZStack {
+                    WebHost(web: store.webView(for: channel))
+                    if store.state[id] == .failed { offline }
+                }
+                if let text = store.pendingText { pending(text) }
+                tools
+            } else {
+                Text("This channel was removed.").foregroundStyle(Palette.muted).frame(maxHeight: .infinity)
+            }
+        }
+        .background(Palette.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbarBackground(Palette.panel, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    if chatOpen { store.closeChat(id) } else { store.route.removeAll() }
+                } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel(chatOpen ? "Back to chats" : "Back to the deck")
+            }
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(chatName.isEmpty ? (store.channel(id)?.name ?? "") : chatName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Tag(text: "\(store.channel(id)?.name ?? "") // \(store.channel(id)?.service.info.name ?? "")")
+                }
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !chatName.isEmpty {
+                    Button { store.sheet = .dossier(id, chatName) } label: { Image(systemName: "person.text.rectangle") }
+                        .accessibilityLabel("Open dossier")
+                }
+                Button { store.reload(id) } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload")
+            }
+        }
+        .translationPresentation(isPresented: $translating, text: translateText)
+    }
+
+    private var hint: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("To link: on the phone for this number open WhatsApp, Settings, Linked devices, Link a device, then scan the code below.")
+                .font(.caption).foregroundStyle(Palette.muted)
+            Button("Got it") { store.update(id) { $0.hint = false } }.font(.caption.weight(.semibold))
+        }
+        .padding(12).background(Palette.panel)
+    }
+
+    private var offline: some View {
+        VStack(spacing: 12) {
+            Text("Cannot reach this channel. Retrying every 15 seconds.").multilineTextAlignment(.center)
+            Button("Retry now") { store.reload(id) }.buttonStyle(OutlineStyle()).frame(width: 160)
+        }
+        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.bg)
+    }
+
+    private func pending(_ text: String) -> some View {
+        HStack(spacing: 10) {
+            Tag(text: "Text ready", color: store.accent)
+            Text(text).font(.footnote).lineLimit(1)
+            Spacer()
+            Button("Insert") { store.insert(text) }.font(.footnote.weight(.semibold))
+            Button("Discard") { store.pendingText = nil }.font(.footnote).foregroundStyle(Palette.muted)
+        }
+        .padding(.horizontal, 12).frame(minHeight: 44).panel(store.accent)
+    }
+
+    private var tools: some View {
+        HStack(spacing: 6) {
+            tool("Replies", "bolt") { store.sheet = .replies }
+            tool("Remind", "clock") { store.sheet = .remind(id, chatName) }
+            tool("Note", "note.text") {
+                if chatName.isEmpty { store.flash("Open a chat first.") } else { store.sheet = .dossier(id, chatName) }
+            }
+            tool("Relay", "arrow.left.arrow.right") {
+                Task { store.sheet = .relay(await selection()) }
+            }
+            tool("Translate", "character.bubble") {
+                Task {
+                    let text = await selection()
+                    if text.isEmpty { store.flash("Select the text first, then tap Translate.") } else { translateText = text; translating = true }
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8).background(Palette.bg)
+    }
+
+    private func selection() async -> String {
+        guard let channel = store.channel(id) else { return "" }
+        return await store.webView(for: channel).selection()
+    }
+
+    private func tool(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).foregroundStyle(store.accent)
+                Text(title).font(.system(size: 11, weight: .medium))
+            }
+            .frame(maxWidth: .infinity, minHeight: 50).panel()
+        }
+        .foregroundStyle(Palette.text)
+    }
+}
+
+/// Hosts a channel's long-lived web view, so switching channels keeps each session loaded.
+struct WebHost: UIViewRepresentable {
+    let web: ChannelWebView
+    func makeUIView(context: Context) -> UIView { UIView() }
+    func updateUIView(_ host: UIView, context: Context) {
+        guard web.superview !== host else { return }
+        host.subviews.forEach { $0.removeFromSuperview() }
+        web.frame = host.bounds
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(web)
+    }
+}

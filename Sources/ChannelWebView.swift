@@ -1,42 +1,63 @@
 import UIKit
 import WebKit
 
-private let home = URL(string: "https://web.whatsapp.com/")!
-private let mobileFit = Bundle.main.url(forResource: "mobile", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+private let whatsappFit = Bundle.main.url(forResource: "mobile", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
 private let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+private let phoneAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
 
-/// One line: the official WhatsApp Web page in its own persistent profile.
+// Puts text into the page's message box, wherever the service keeps it. Returns false when there is no box.
+private let insertScript = """
+const active = document.activeElement;
+const typing = active && (active.isContentEditable || /TEXTAREA|INPUT/.test(active.tagName)) ? active : null;
+const box = document.querySelector('footer [contenteditable="true"]') || typing
+  || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('textarea');
+if (!box) return false;
+box.focus();
+if (box.isContentEditable) return document.execCommand('insertText', false, text);
+const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value').set;
+setter.call(box, box.value + text);
+box.dispatchEvent(new Event('input', { bubbles: true }));
+return true;
+"""
+
+/// One channel: a service's own web page in its own sealed profile.
 @MainActor
-final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
-    let lineID: UUID
+final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+    let channel: Channel
     private weak var store: Store?
+    private let home: URL
     private var titleWatch: NSKeyValueObservation?
     private var retry: Task<Void, Never>?
     private var downloads: [ObjectIdentifier: URL] = [:]
 
-    init(id: UUID, store: Store) {
-        lineID = id
+    init(channel: Channel, store: Store, rules: WKContentRuleList?) {
+        self.channel = channel
         self.store = store
+        home = URL(string: channel.service.info.home)!
+        let whatsapp = channel.service == .whatsapp
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: id)
+        config.websiteDataStore = channel.burner ? .nonPersistent() : WKWebsiteDataStore(forIdentifier: channel.id)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        config.defaultWebpagePreferences.preferredContentMode = .desktop
+        config.defaultWebpagePreferences.preferredContentMode = whatsapp ? .desktop : .mobile
         let relay = WeakRelay()
         config.userContentController.add(relay, name: "sb")
-        config.userContentController.addUserScript(WKUserScript(source: mobileFit, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        if whatsapp {
+            config.userContentController.addUserScript(WKUserScript(source: whatsappFit, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        } else if let rules {
+            config.userContentController.add(rules)
+        }
         super.init(frame: .zero, configuration: config)
-        customUserAgent = desktopAgent
         relay.target = self
-        pageZoom = store.textSize
+        customUserAgent = whatsapp ? desktopAgent : phoneAgent
+        allowsBackForwardNavigationGestures = !whatsapp
         scrollView.alwaysBounceHorizontal = false
-        scrollView.contentInsetAdjustmentBehavior = .never
         navigationDelegate = self
         uiDelegate = self
         isOpaque = false
-        backgroundColor = UIColor(red: 0.063, green: 0.075, blue: 0.086, alpha: 1)
+        backgroundColor = UIColor(red: 0.02, green: 0.03, blue: 0.05, alpha: 1)
         titleWatch = observe(\.title) { [weak self] web, _ in
-            let title = web.title
+            let title = web.title ?? ""
             Task { @MainActor in self?.titleChanged(title) }
         }
         reloadHome()
@@ -46,7 +67,7 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
 
     func reloadHome() {
         retry?.cancel()
-        store?.state[lineID] = .loading
+        store?.state[channel.id] = .loading
         load(URLRequest(url: home))
     }
 
@@ -60,16 +81,49 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
         removeFromSuperview()
     }
 
-    // WhatsApp Web puts the unread chat count in the page title, e.g. "(3) WhatsApp".
-    private func titleChanged(_ title: String?) {
-        guard let title, title.hasPrefix("(") else { store?.unread[lineID] = 0; return }
-        store?.unread[lineID] = Int(title.dropFirst().prefix { $0.isNumber }) ?? 0
+    // MARK: tools the app runs inside the page
+
+    func insert(_ text: String) async -> Bool {
+        (try? await callAsyncJavaScript(insertScript, arguments: ["text": text], contentWorld: .page)) as? Bool ?? false
+    }
+
+    func selection() async -> String {
+        let text = try? await evaluateJavaScript("String(window.getSelection())") as? String
+        return (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func openChat(_ name: String) async {
+        _ = try? await callAsyncJavaScript("return window.__sbOpen ? window.__sbOpen(name) : false", arguments: ["name": name], contentWorld: .page)
+    }
+
+    func closeChat() { evaluateJavaScript("window.__sbBack && window.__sbBack()") }
+
+    /// WhatsApp only: opens a chat with any number, saved or not.
+    func newChat(phone: String, text: String) {
+        var parts = URLComponents(string: "https://web.whatsapp.com/send")!
+        parts.queryItems = [URLQueryItem(name: "phone", value: phone.filter(\.isNumber)), URLQueryItem(name: "text", value: text)]
+        if let url = parts.url { load(URLRequest(url: url)) }
+    }
+
+    // Most services put the unread count in the page title, like "(3) WhatsApp".
+    private func titleChanged(_ title: String) {
+        guard let open = title.firstIndex(of: "(") else { store?.unread[channel.id] = 0; return }
+        store?.unread[channel.id] = Int(title[title.index(after: open)...].prefix { $0.isNumber }) ?? 0
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let body = message.body as? [String: Any] { store?.received(channel.id, body) }
+    }
+
+    private func inside(_ url: URL?) -> Bool {
+        guard let host = url?.host?.lowercased() else { return false }
+        return channel.service.info.hosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     private func failed(_ error: Error) {
         let e = error as NSError
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
-        store?.state[lineID] = .failed
+        store?.state[channel.id] = .failed
         retry?.cancel()
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(15))
@@ -81,9 +135,13 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         if action.shouldPerformDownload { return .download }
-        if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame ?? true,
-           let url = action.request.url, ["http", "https"].contains(url.scheme ?? ""), url.host != home.host {
-            await UIApplication.shared.open(url)
+        guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .allow }
+        guard scheme == "http" || scheme == "https" else {
+            return ["about", "blob", "data"].contains(scheme) ? .allow : .cancel
+        }
+        // A tapped link that leaves the service goes through the link check, not into this page.
+        if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame ?? true, !inside(url) {
+            store?.external(url)
             return .cancel
         }
         return .allow
@@ -93,16 +151,7 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
         response.canShowMIMEType ? .allow : .download
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        store?.state[lineID] = .ready
-        pageZoom = store?.textSize ?? 1
-    }
-
-    // The page script reports whether a chat or the chat list is showing.
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let chat = body["chat"] as? Bool else { return }
-        store?.chatOpen[lineID] = chat
-    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { store?.state[channel.id] = .ready }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reloadHome() }
@@ -131,17 +180,18 @@ final class LineWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDownlo
         downloads[ObjectIdentifier(download)] = nil
     }
 
-    // MARK: page UI
+    // MARK: page prompts
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, ["http", "https"].contains(url.scheme ?? "") { UIApplication.shared.open(url) }
+        guard let url = action.request.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
+        if inside(url) { load(action.request) } else { store?.external(url) }
         return nil
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        origin.host == home.host ? .grant : .deny
+        inside(URL(string: "https://" + origin.host)) ? .grant : .deny
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {

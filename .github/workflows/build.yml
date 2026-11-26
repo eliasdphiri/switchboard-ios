@@ -10,23 +10,29 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch fonts (SIL Open Font License)
+        run: |
+          mkdir -p Resources/Fonts && cd Resources/Fonts
+          base=https://github.com/google/fonts/raw/main/ofl
+          curl -fsSLO $base/chakrapetch/ChakraPetch-Bold.ttf || true
+          curl -fsSLO $base/ibmplexmono/IBMPlexMono-Medium.ttf || true
+          ls -la
       - name: Generate project
         run: brew install xcodegen && xcodegen generate
       - name: Build unsigned app
         run: |
+          set -o pipefail
           xcodebuild -project Switchboard.xcodeproj -scheme Switchboard -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet build 2>&1 | tee build.log
       - name: Package ipa
         run: |
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Switchboard.app Payload/
           zip -qry Switchboard.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Switchboard-ipa
-          path: Switchboard.ipa
-      - name: Publish ipa to the builds branch
+      - name: Publish the result to the builds branch
+        if: always()
         run: |
-          git config user.name "Elias Dan Phiri" && git config user.email "eliasdphiri217@gmail.com"
-          git switch --orphan builds && { git rm -rqf --cached . || true; } && git clean -fdqx -e Switchboard.ipa
-          git add Switchboard.ipa && git commit -qm "Build ${GITHUB_SHA::7}" && git push -fq origin builds
+          { grep -E "error:" build.log | sed "s#$PWD/##" | sort -u | head -200; ls Resources/Fonts; } > errors.txt 2>&1 || true
+          git config user.name "$(git log -1 --format=%an)" && git config user.email "$(git log -1 --format=%ae)"
+          git switch --orphan builds && { git rm -rqf --cached . || true; } && git clean -fdqx -e Switchboard.ipa -e errors.txt
+          git add -A && git commit -qm "Build ${GITHUB_SHA::7}" && git push -fq origin builds

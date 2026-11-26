@@ -1,31 +1,54 @@
 # Switchboard for iPhone
 
-Several WhatsApp numbers on one iPhone, outside the WhatsApp app. Each line is the official WhatsApp Web page in its own saved profile. Author: Elias Dan Phiri.
+One app for my WhatsApp lines, Telegram, Instagram, X, LinkedIn, Facebook and mail. Each channel is the service's own web page in its own sealed profile on the phone. Author: Elias Dan Phiri.
+
+## What is in it
+
+| Area | Contents |
+|---|---|
+| Ops deck | Unread per channel, who is waiting on me, one feed across the WhatsApp lines, command bar |
+| Channel screen | The service's page, plus Replies, Remind, Note, Relay and Translate |
+| Follow-ups | Alerts on the phone at a set time, with an optional message ready to insert |
+| Network | WhatsApp lines, social and mail channels, burner line, focus modes |
+| Vault | Face ID, app passcode, decoy passcode, screen shield, link check, tracker blocking, clipboard clearing, plain icon, panic wipe, skins |
 
 ## Install
 
 | Step | Action |
 |---|---|
-| 1 | Download `Switchboard.ipa` from the latest build run (Actions tab) |
-| 2 | Open Sideloadly on the PC, plug in the iPhone, drop in the ipa, sign in with your Apple ID, tick automatic refresh, Start |
-| 3 | On the iPhone: Settings, General, VPN & Device Management, trust your Apple ID |
-| 4 | On the iPhone: Settings, Privacy & Security, Developer Mode on (iPhone restarts) |
+| 1 | Take `Switchboard.ipa` from the `builds` branch |
+| 2 | Open Sideloadly on the PC, pick the ipa, enter the Apple ID, Start |
+| 3 | First install only: trust the Apple ID under Settings, General, VPN & Device Management, and turn on Developer Mode under Privacy & Security |
 
-A free Apple ID signs the app for 7 days. Sideloadly's automatic refresh renews it while the PC and iPhone share Wi-Fi. Re-signing keeps your lines; deleting the app loses them.
+A free Apple ID signs the app for 7 days. Sideloadly's automatic refresh renews it while the PC and iPhone share Wi-Fi. Installing a new build over the old one keeps the linked channels; deleting the app loses them.
 
 ## Build
 
 | Item | Detail |
 |---|---|
-| Needs | iOS 17 or later |
+| Needs | iOS 17.4 or later |
 | Project | `project.yml` (XcodeGen); the Xcode project is generated |
-| Cloud build | `.github/workflows/build.yml` builds an unsigned ipa on every push |
+| Cloud build | `.github/workflows/build.yml` builds an unsigned ipa on every push to `main` and puts it, with any compile errors, on the `builds` branch |
+| Fonts | Chakra Petch and IBM Plex Mono, fetched at build time under the SIL Open Font License |
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `Sources/Store.swift` | Lines, unread counts, settings |
-| `Sources/LineWebView.swift` | One line: WhatsApp Web in its own profile, downloads, links, prompts |
-| `Sources/Views.swift` | Lines list, line screen, add line, settings |
-| `Sources/SwitchboardApp.swift` | App start and Face ID lock |
+| `Sources/Models.swift` | Services, channels, replies, follow-ups, notes, feed rows |
+| `Sources/Store.swift` | App state, saving, channels, tools, lock and wipe |
+| `Sources/ChannelWebView.swift` | One channel's page: profile, links, downloads, text insert |
+| `Sources/Security.swift` | Keychain codes, link check, tracker rules, signing expiry, alert taps |
+| `Sources/Theme.swift` | Colours, fonts and shared controls |
+| `Sources/App.swift` | Start, tabs, lock screen, keypad |
+| `Sources/Deck.swift` | Ops deck and the channel screen |
+| `Sources/Sections.swift` | Follow-ups, Network, Vault |
+| `Sources/Sheets.swift` | Command bar, new chat, quick replies, add channel, follow-up, relay, dossier, passcode, link check |
+| `Resources/mobile.js` | Runs inside each WhatsApp line: fits the page to the phone and reads the chat list for the deck |
+
+## Limits
+
+- Messages and feeds are drawn by each service. The deck reads only the WhatsApp chat list, and only on the phone.
+- No alerts for new messages while the app is closed. Follow-ups do alert.
+- Nothing sends on its own. Quick replies and prepared messages go into the message box; I press send.
+- The decoy passcode and the panic wipe protect what is in this app, not the phones that hold the numbers.

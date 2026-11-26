@@ -2,7 +2,7 @@ name: Switchboard
 options:
   bundleIdPrefix: com.switchboard
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "17.4"
 targets:
   Switchboard:
     type: application
@@ -12,20 +12,23 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.switchboard.mobile
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconPlain
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
     info:
       path: Support/Info.plist
       properties:
         CFBundleDisplayName: Switchboard
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSCameraUsageDescription: WhatsApp Web uses the camera when you take a photo or start a video call from a line.
-        NSMicrophoneUsageDescription: WhatsApp Web uses the microphone when you record a voice note from a line.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIAppFonts: [ChakraPetch-Bold.ttf, IBMPlexMono-Medium.ttf]
+        NSCameraUsageDescription: A channel uses the camera when you take a photo or start a video call.
+        NSMicrophoneUsageDescription: A channel uses the microphone when you record a voice note.
         NSPhotoLibraryUsageDescription: Lets you attach photos to messages.
         NSPhotoLibraryAddUsageDescription: Lets you save photos you receive.
         NSFaceIDUsageDescription: Face ID unlocks Switchboard.
