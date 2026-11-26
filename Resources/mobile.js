@@ -10,6 +10,7 @@
     [data-sb-row] { display: flex !important; width: 100vw !important; max-width: 100vw !important; min-width: 0 !important; }
     [data-sb-row] * { min-width: 0 !important; }
     [data-sb-row] > * { flex: 0 0 auto !important; max-width: 100vw !important; }
+    [data-sb-row] > [data-sb-rail] { min-width: 56px !important; }
     html[data-sb-mode="list"] [data-sb-side] { flex: 1 1 auto !important; width: auto !important; }
     html[data-sb-mode="list"] [data-sb-main], html[data-sb-mode="list"] [data-sb-extra] { display: none !important; }
     html[data-sb-mode="chat"] [data-sb-rail], html[data-sb-mode="chat"] [data-sb-side] { display: none !important; }
@@ -42,9 +43,12 @@
     if (!side || document.querySelector('[data-sb-side]')?.contains(side)) return;
     document.querySelectorAll('[data-sb-row],[data-sb-up],[data-sb-rail],[data-sb-side],[data-sb-main],[data-sb-extra]')
       .forEach(e => tags.forEach(t => delete e.dataset[t]));
-    const width = e => e.getBoundingClientRect().width;
+    // The row is the first parent with another tall pane beside the chat list (the icon rail or the chat).
+    const box = e => e.getBoundingClientRect();
+    const beside = (s, c) => { const b = box(s); return b.width > 40 && b.height > 100 && (b.left >= c.right - 1 || b.right <= c.left + 1); };
     let col = side;
-    while (col.parentElement && col.parentElement !== document.body && width(col.parentElement) - width(col) < 1) col = col.parentElement;
+    while (col.parentElement && col.parentElement !== document.body &&
+           ![...col.parentElement.children].some(s => s !== col && beside(s, box(col)))) col = col.parentElement;
     const row = col.parentElement;
     if (!row || row === document.body) return;
     row.dataset.sbRow = '';
