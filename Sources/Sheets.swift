@@ -75,6 +75,7 @@ struct CommandSheet: View {
             ("/focus quiet", "Messaging only, no social", { focus(.quiet) }),
             ("/skin", "Switch to the next colour", { nextSkin() }),
             ("/lock", "Lock now", { store.sheet = nil; store.lock() }),
+            ("/settings", "Tones, alerts and look", { store.sheet = nil; store.tab = 4 }),
             ("/about", "Version, history and this phone", { store.sheet = .about }),
             ("/panic", "Go to the panic wipe", { store.sheet = nil; store.tab = 3; store.flash("Hold the panic button for 3 seconds.") }),
         ]

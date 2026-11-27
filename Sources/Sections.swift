@@ -174,40 +174,19 @@ struct VaultView: View {
                         }
                     }
                     toggle("Screen shield", "Hides chats in the app switcher and while recording", $store.settings.screenShield)
-                    toggle("Alerts in the background", "Keeps the lines listening after you leave the app. Uses more battery", background)
                     toggle("Cloak messages", "Blurs messages in a chat and previews on the deck until tapped",
                            Binding(get: { store.cloaked }, set: { store.setCloak($0) }))
                     toggle("Link check", "Shows where a link really goes before it opens", $store.settings.linkCheck)
                     toggle("Block trackers in social and mail", "Takes effect the next time the app starts", $store.settings.blockTrackers)
                     toggle("Clear the clipboard after 60 seconds", "For anything copied while the app is open", $store.settings.clearClipboard)
-                    toggle("Plain app icon", "Swaps the icon for one that gives nothing away",
-                           Binding(get: { store.settings.plainIcon }, set: { store.setPlainIcon($0) }))
                 }
                 .panel()
                 panic
-                HStack(spacing: 8) {
-                    Tag(text: "Skin")
-                    Spacer()
-                    ForEach(Skin.allCases, id: \.self) { skin in
-                        Button(skin.rawValue.capitalized) { store.settings.skin = skin }
-                            .font(.caption.weight(.semibold)).foregroundStyle(skin.color)
-                            .frame(width: 64, height: 44).background(Palette.panel)
-                            .overlay(Rectangle().strokeBorder(store.settings.skin == skin ? Palette.text : Palette.line,
-                                                              lineWidth: store.settings.skin == skin ? 2 : 1))
-                    }
-                }
-                if let expiry = Signing.expiry {
-                    Tag(text: "Signed until \(expiry.formatted(date: .abbreviated, time: .omitted)) // alert the day before")
-                }
-                action("About Switchboard", "Version \(AppInfo.version), history, this phone", "Open") { store.sheet = .about }
+                action("Tones, alerts and look", "Skins, the app icon and About have moved to Settings", "Settings") { store.tab = 4 }
                     .panel()
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         }
-    }
-
-    private var background: Binding<Bool> {
-        Binding(get: { store.settings.listens }, set: { store.settings.background = $0 })
     }
 
     private var faceID: Binding<Bool> {

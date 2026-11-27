@@ -18,6 +18,27 @@ struct Settings: Codable {
     var lockDelay: Double?
     var cloak: Bool?
     var background: Bool?
+    // Alerts. All optional, so settings saved by an earlier version still load.
+    var alerts: Bool?
+    var preview: Bool?
+    var appSound: Bool?
+    var badge: Bool?
+    var tone: String?
+    var followTone: String?
+    /// A tone of its own for a line, by the line's id.
+    var tones: [String: String]?
+    var quiet: Bool?
+    var quietFrom: Int?
+    var quietTo: Int?
+    var mainTone: Tone { Tone(rawValue: tone ?? "") ?? .standard }
+    var reminderTone: Tone { Tone(rawValue: followTone ?? "") ?? .standard }
+    /// Inside quiet hours, which may run past midnight. Times are minutes after midnight.
+    var quietNow: Bool {
+        guard quiet == true else { return false }
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let now = (parts.hour ?? 0) * 60 + (parts.minute ?? 0), from = quietFrom ?? 22 * 60, to = quietTo ?? 6 * 60
+        return from <= to ? (now >= from && now < to) : (now >= from || now < to)
+    }
     /// Keep the lines listening for new messages while the app is in the background.
     var listens: Bool { background ?? true }
     /// Seconds the app may be away before it locks and burners are wiped.
@@ -46,7 +67,12 @@ final class Store: ObservableObject {
     }
     @Published var saved: Saved { didSet { defaults.set(try? JSONEncoder().encode(saved), forKey: "saved") } }
     @Published var settings: Settings {
-        didSet { Palette.skin = settings.skin; defaults.set(try? JSONEncoder().encode(settings), forKey: "settings") }
+        didSet {
+            Palette.skin = settings.skin
+            Alerts.shared.sound = settings.appSound ?? true
+            defaults.set(try? JSONEncoder().encode(settings), forKey: "settings")
+            if oldValue.badge != settings.badge { UNUserNotificationCenter.current().setBadgeCount(settings.badge == false ? 0 : totalUnread) }
+        }
     }
     /// Chats cleared from "waiting on you", with the time they were cleared.
     @Published var cleared: [String: Double] { didSet { defaults.set(cleared, forKey: "cleared") } }
@@ -152,6 +178,7 @@ final class Store: ObservableObject {
         guard !started else { return }
         started = true
         Alerts.shared.store = self
+        Alerts.shared.sound = settings.appSound ?? true
         UNUserNotificationCenter.current().delegate = Alerts.shared
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
         // A phone call stops the silent sound that keeps the app listening. Start it again when the call ends.
@@ -188,15 +215,17 @@ final class Store: ObservableObject {
 
     /// A channel's page announced a new message. Raised as an iOS alert, unless that chat is the one on screen.
     func alert(_ id: UUID, from sender: String, text: String) {
-        guard let channel = channel(id), visible.contains(where: { $0.id == id }), settings.focus != .quiet else { return }
+        guard let channel = channel(id), visible.contains(where: { $0.id == id }), settings.focus != .quiet, settings.alerts != false else { return }
         lastAlert[id] = Date()
         if !locked, UIApplication.shared.applicationState == .active, route.last == id, sender.isEmpty || openChat[id] == sender { return }
         let content = UNMutableNotificationContent()
-        // Cloak on: the alert names the line only.
-        content.title = cloaked || sender.isEmpty ? channel.name : sender
-        content.subtitle = cloaked || sender.isEmpty ? "" : channel.name
-        content.body = cloaked || text.isEmpty ? "New message" : text
-        content.sound = .default
+        // Cloak on, or previews off: the alert names the line only.
+        let plain = cloaked || settings.preview == false
+        content.title = plain || sender.isEmpty ? channel.name : sender
+        content.subtitle = plain || sender.isEmpty ? "" : channel.name
+        content.body = plain || text.isEmpty ? "New message" : text
+        let tone = Tone(rawValue: settings.tones?[id.uuidString] ?? "") ?? settings.mainTone
+        content.sound = settings.quietNow ? nil : tone.sound
         content.threadIdentifier = id.uuidString
         content.userInfo = ["channel": id.uuidString, "chat": sender, "message": ""]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
@@ -205,7 +234,7 @@ final class Store: ObservableObject {
     /// A channel's unread count changed. If it rose and the page did not announce the message itself, say which line it is on.
     func counted(_ id: UUID, _ count: Int, rose: Bool) {
         unread[id] = count
-        UNUserNotificationCenter.current().setBadgeCount(totalUnread)
+        UNUserNotificationCenter.current().setBadgeCount(settings.badge == false ? 0 : totalUnread)
         guard rose else { return }
         Task {
             try? await Task.sleep(for: .seconds(2))
@@ -370,6 +399,17 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Sends one alert with the message tone, so it can be heard as it will arrive.
+    func testAlert() {
+        let content = UNMutableNotificationContent()
+        content.title = "Switchboard"
+        content.body = "This is how a new message will sound."
+        content.sound = settings.quietNow ? nil : settings.mainTone.sound
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "test", content: content, trigger: trigger))
+        flash(settings.quietNow ? "Test alert in 5 seconds. Quiet hours are on, so it will be silent." : "Test alert in 5 seconds.")
+    }
+
     func external(_ url: URL) {
         if settings.linkCheck { sheet = .link(LinkReport(url)) } else { UIApplication.shared.open(url) }
     }
@@ -383,7 +423,7 @@ final class Store: ObservableObject {
         let content = UNMutableNotificationContent()
         content.title = item.chat.isEmpty ? (channel(item.channel)?.name ?? "Follow-up") : item.chat
         content.body = item.message.isEmpty ? (item.note.isEmpty ? "Time to follow up." : item.note) : "Your message is ready to send."
-        content.sound = .default
+        content.sound = settings.reminderTone.sound
         content.userInfo = ["channel": item.channel.uuidString, "chat": item.chat, "message": item.message]
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(5, item.due.timeIntervalSinceNow), repeats: false)
         center.add(UNNotificationRequest(identifier: item.id.uuidString, content: content, trigger: trigger))

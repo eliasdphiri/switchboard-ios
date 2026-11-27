@@ -140,9 +140,11 @@ enum Shield {
 final class Alerts: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Alerts()
     weak var store: Store?
+    /// Whether an alert makes its sound while the app is open.
+    var sound = true
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        sound ? [.banner, .sound] : [.banner]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

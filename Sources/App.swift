@@ -44,7 +44,8 @@ struct RootView: View {
                     case 0: DeckView()
                     case 1: FollowUpsView()
                     case 2: NetworkView()
-                    default: VaultView()
+                    case 3: VaultView()
+                    default: SettingsView()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -69,7 +70,7 @@ struct RootView: View {
 
 struct TabBar: View {
     @EnvironmentObject var store: Store
-    private let tabs = [("Deck", "square.grid.2x2"), ("Follow-ups", "clock"), ("Network", "point.3.connected.trianglepath.dotted"), ("Vault", "shield")]
+    private let tabs = [("Deck", "square.grid.2x2"), ("Follow-ups", "clock"), ("Network", "point.3.connected.trianglepath.dotted"), ("Vault", "shield"), ("Settings", "gearshape")]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -77,7 +78,7 @@ struct TabBar: View {
                 Button { store.tab = i } label: {
                     VStack(spacing: 5) {
                         Image(systemName: tabs[i].1).font(.system(size: 18))
-                        Text(tabs[i].0.uppercased()).font(.mono(10)).tracking(0.8)
+                        Text(tabs[i].0.uppercased()).font(.mono(9)).tracking(0.4).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
                 }

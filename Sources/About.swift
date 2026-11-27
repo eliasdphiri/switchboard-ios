@@ -2,6 +2,7 @@ import SwiftUI
 
 /// What each version brought, newest first.
 let versionHistory: [(version: String, notes: String)] = [
+    ("2.3.0", "Settings screen. Seven alert tones, a tone for each line and for follow-ups, quiet hours, alerts without the sender and message, test alert."),
     ("2.2.0", "Alerts for new messages on every line, with the app open or in the background. Unread badge on the app icon."),
     ("2.1.0", "Pickers, menus and dialogs kept on the screen. Lock delay, and Face ID that opens by itself. Burners for any service or site. WeChat, Messenger and any other site as channels. Cloak, transcript, draft translation and styling, pinned chats, fill-in quick replies."),
     ("2.0.4", "About screen. Hold a message or a chat for WhatsApp's own menu. Phone and mail links open in their apps. Video can go full screen."),
