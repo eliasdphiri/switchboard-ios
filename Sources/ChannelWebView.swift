@@ -5,6 +5,26 @@ private let whatsappFit = Bundle.main.url(forResource: "mobile", withExtension: 
 private let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 private let phoneAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
 
+// A page announces a new message through the browser's notification call. iOS gives a page inside an app no such call,
+// so this stands in for it and hands each announcement to the app, which raises a real iOS alert.
+private let alertBridge = """
+(() => {
+  const send = (title, options) => window.webkit?.messageHandlers?.sb?.postMessage({ notify: { title: String(title || ''), body: String(options?.body || '') } });
+  class Note {
+    constructor(title, options) { send(title, options); setTimeout(() => this.onshow?.(new Event('show')), 0); }
+    close() {}
+    addEventListener() {}
+    removeEventListener() {}
+    static requestPermission(done) { done?.('granted'); return Promise.resolve('granted'); }
+  }
+  Note.permission = 'granted';
+  window.Notification = Note;
+  const ask = navigator.permissions?.query?.bind(navigator.permissions);
+  if (ask) navigator.permissions.query = what => what?.name === 'notifications'
+    ? Promise.resolve({ state: 'granted', onchange: null, addEventListener() {}, removeEventListener() {} }) : ask(what);
+})();
+"""
+
 // Puts text into the page's message box, wherever the service keeps it. Returns false when there is no box.
 private let insertScript = """
 const active = document.activeElement;
@@ -29,6 +49,9 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     private var titleWatch: NSKeyValueObservation?
     private var retry: Task<Void, Never>?
     private var downloads: [ObjectIdentifier: URL] = [:]
+    /// When the page last finished loading or linking. Unread counts that rise right after that are old news, not new messages.
+    var settled = Date()
+    private var count = 0
 
     init(channel: Channel, store: Store, rules: WKContentRuleList?) {
         self.channel = channel
@@ -43,6 +66,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         config.defaultWebpagePreferences.preferredContentMode = desktop ? .desktop : .mobile
         let relay = WeakRelay()
         config.userContentController.add(relay, name: "sb")
+        config.userContentController.addUserScript(WKUserScript(source: alertBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if whatsapp {
             // WhatsApp follows the page's language for its date order and spelling, so it is given the phone's own.
             let own = (try? JSONSerialization.data(withJSONObject: Locale.preferredLanguages)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
@@ -139,8 +163,21 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
 
     // Most services put the unread count in the page title, like "(3) WhatsApp".
     private func titleChanged(_ title: String) {
-        guard let open = title.firstIndex(of: "(") else { store?.unread[channel.id] = 0; return }
-        store?.unread[channel.id] = Int(title[title.index(after: open)...].prefix { $0.isNumber }) ?? 0
+        let now = title.firstIndex(of: "(").flatMap { Int(title[title.index(after: $0)...].prefix { $0.isNumber }) } ?? 0
+        let rose = now > count && Date().timeIntervalSince(settled) > 20
+        count = now
+        store?.counted(channel.id, now, rose: rose)
+    }
+
+    /// Keeps this page running while the app is in the background: iOS lets a page run for as long as a call into it stays open.
+    func stayAwake(while wanted: @escaping @MainActor () -> Bool) {
+        Task {
+            while wanted() {
+                let began = Date()
+                _ = try? await callAsyncJavaScript("await new Promise(done => setTimeout(done, 20000))", arguments: [:], contentWorld: .defaultClient)
+                if Date().timeIntervalSince(began) < 2 { try? await Task.sleep(for: .seconds(5)) }
+            }
+        }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -186,7 +223,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
         response.canShowMIMEType ? .allow : .download
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { store?.state[channel.id] = .ready }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { store?.state[channel.id] = .ready; settled = Date() }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reloadHome() }

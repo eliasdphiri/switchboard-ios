@@ -215,7 +215,7 @@ struct ChannelScreen: View {
                     Button("Back to the code only") { ownPage = false }.buttonStyle(OutlineStyle()).padding(8)
                 }
                 ZStack(alignment: .topLeading) {
-                    WebHost(web: store.webView(for: channel))
+                    WebHost(web: store.webView(for: channel), lot: store.lot)
                     if store.state[id] == .failed { offline } else if unlinked && !ownPage { pair }
                     if bare { back.padding(.leading, 2).padding(.top, 8) }
                 }
@@ -375,14 +375,37 @@ struct ChannelScreen: View {
 }
 
 /// Hosts a channel's long-lived web view, so switching channels keeps each session loaded.
+/// Shows one channel's page. When the screen closes, the page goes back to the lot instead of leaving the window.
 struct WebHost: UIViewRepresentable {
     let web: ChannelWebView
+    let lot: UIView
     func makeUIView(context: Context) -> UIView { UIView() }
     func updateUIView(_ host: UIView, context: Context) {
         guard web.superview !== host else { return }
-        host.subviews.forEach { $0.removeFromSuperview() }
+        host.subviews.forEach(context.coordinator.park)
         web.frame = host.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(web)
     }
+    static func dismantleUIView(_ host: UIView, coordinator: Coordinator) { host.subviews.forEach(coordinator.park) }
+    func makeCoordinator() -> Coordinator { Coordinator(lot: lot) }
+
+    final class Coordinator {
+        let lot: UIView
+        init(lot: UIView) { self.lot = lot }
+        func park(_ view: UIView) { view.frame = lot.bounds; lot.addSubview(view) }
+    }
+}
+
+/// Puts the lot of off-screen channels into the window, underneath everything else.
+struct ParkingLot: UIViewRepresentable {
+    let lot: UIView
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        lot.frame = host.bounds
+        lot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(lot)
+        return host
+    }
+    func updateUIView(_ host: UIView, context: Context) {}
 }

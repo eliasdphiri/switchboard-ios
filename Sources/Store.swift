@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UserNotifications
+import AVFoundation
 
 enum LoadState { case loading, ready, failed }
 enum Focus: String, CaseIterable, Codable { case everything, work, personal, quiet }
@@ -16,6 +17,9 @@ struct Settings: Codable {
     var focus = Focus.everything
     var lockDelay: Double?
     var cloak: Bool?
+    var background: Bool?
+    /// Keep the lines listening for new messages while the app is in the background.
+    var listens: Bool { background ?? true }
     /// Seconds the app may be away before it locks and burners are wiped.
     var grace: Double { lockDelay ?? 30 }
 }
@@ -52,6 +56,11 @@ final class Store: ObservableObject {
     /// True after the lock button, so the lock screen waits for a tap and does not open again at once.
     @Published var heldLocked = false
     private var leftAt: Date?
+    /// Every channel that is not on screen sits here, inside the window, so its page keeps running and can announce new messages.
+    let lot = UIView()
+    private var lastAlert: [UUID: Date] = [:]
+    private var silence: AVAudioPlayer?
+    private var audioBefore: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
     /// The WhatsApp Web version each linked line is running, for the About screen.
     @Published var webVersion: [UUID: String] = [:]
     /// The pairing code WhatsApp is showing for a line that is not linked yet.
@@ -144,6 +153,11 @@ final class Store: ObservableObject {
         started = true
         Alerts.shared.store = self
         UNUserNotificationCenter.current().delegate = Alerts.shared
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        // A phone call stops the silent sound that keeps the app listening. Start it again when the call ends.
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.silence?.play() }
+        }
         channels.forEach { _ = webView(for: $0) }
         Task {
             rules = await Shield.rules()
@@ -164,7 +178,60 @@ final class Store: ObservableObject {
         if let view = views[channel.id] { return view }
         let view = ChannelWebView(channel: channel, store: self, rules: settings.blockTrackers ? rules : nil)
         views[channel.id] = view
+        view.frame = lot.bounds.isEmpty ? UIScreen.main.bounds : lot.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        lot.addSubview(view)
         return view
+    }
+
+    // MARK: alerts
+
+    /// A channel's page announced a new message. Raised as an iOS alert, unless that chat is the one on screen.
+    func alert(_ id: UUID, from sender: String, text: String) {
+        guard let channel = channel(id), visible.contains(where: { $0.id == id }), settings.focus != .quiet else { return }
+        lastAlert[id] = Date()
+        if !locked, UIApplication.shared.applicationState == .active, route.last == id, sender.isEmpty || openChat[id] == sender { return }
+        let content = UNMutableNotificationContent()
+        // Cloak on: the alert names the line only.
+        content.title = cloaked || sender.isEmpty ? channel.name : sender
+        content.subtitle = cloaked || sender.isEmpty ? "" : channel.name
+        content.body = cloaked || text.isEmpty ? "New message" : text
+        content.sound = .default
+        content.threadIdentifier = id.uuidString
+        content.userInfo = ["channel": id.uuidString, "chat": sender, "message": ""]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    /// A channel's unread count changed. If it rose and the page did not announce the message itself, say which line it is on.
+    func counted(_ id: UUID, _ count: Int, rose: Bool) {
+        unread[id] = count
+        UNUserNotificationCenter.current().setBadgeCount(totalUnread)
+        guard rose else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if Date().timeIntervalSince(lastAlert[id] ?? .distantPast) > 6 { alert(id, from: "", text: "\(count) unread") }
+        }
+    }
+
+    /// In the background iOS freezes an app and its pages within seconds. A silent sound that mixes with other audio keeps the app awake,
+    /// and a call left open into each page keeps the lines awake, so a new message can still raise an alert.
+    private func listen(_ on: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        if on, settings.listens, silence == nil {
+            audioBefore = (session.category, session.mode, session.categoryOptions)
+            try? session.setCategory(.playback, mode: .default, options: .mixWithOthers)
+            try? session.setActive(true)
+            silence = try? AVAudioPlayer(data: Silence.wav)
+            silence?.numberOfLoops = -1
+            silence?.play()
+            for view in views.values { view.stayAwake { [weak self] in self?.silence != nil } }
+        } else if !on, silence != nil {
+            silence?.stop()
+            silence = nil
+            // Hand the sound system back as it was, so voice notes and calls in a channel find it as they left it.
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            if let was = audioBefore { try? session.setCategory(was.0, mode: was.1, options: was.2) }
+        }
     }
 
     @discardableResult
@@ -246,7 +313,7 @@ final class Store: ObservableObject {
     func received(_ id: UUID, _ body: [String: Any]) {
         if let on = body["linked"] as? Bool {
             linked[id] = on
-            if on { code[id] = nil; linkedOnce.insert(id.uuidString); views[id]?.cloak(cloaked) }
+            if on { code[id] = nil; linkedOnce.insert(id.uuidString); views[id]?.cloak(cloaked); views[id]?.settled = Date() }
             views[id]?.fit(linked: on, wide: 0)
         }
         if let version = body["version"] as? String { webVersion[id] = version }
@@ -254,6 +321,7 @@ final class Store: ObservableObject {
         if let picture = body["qr"] as? String, let comma = picture.firstIndex(of: ","),
            let data = Data(base64Encoded: String(picture[picture.index(after: comma)...])) { code[id] = UIImage(data: data) }
         if let chat = body["chat"] as? Bool { openChat[id] = chat ? (body["title"] as? String ?? "") : nil }
+        if let note = body["notify"] as? [String: Any] { alert(id, from: note["title"] as? String ?? "", text: note["body"] as? String ?? "") }
         if let rgb = body["bar"] as? String {
             let n = rgb.split(whereSeparator: { !"0123456789.".contains($0) }).compactMap { Double($0) }
             bar[id] = rgb.hasPrefix("rgb") && n.count >= 3 && (n.count < 4 || n[3] > 0.5) ? Color(red: n[0] / 255, green: n[1] / 255, blue: n[2] / 255) : nil
@@ -360,11 +428,13 @@ final class Store: ObservableObject {
 
     /// The app went to the background. It locks now, or after the chosen delay once it comes back.
     func away() {
+        listen(true)
         leftAt = Date()
         if settings.grace == 0 { leave() }
     }
 
     func back() {
+        listen(false)
         if let left = leftAt, Date().timeIntervalSince(left) >= settings.grace { leave() }
         if leftAt != nil { heldLocked = false }
         leftAt = nil
@@ -437,4 +507,18 @@ final class Store: ObservableObject {
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "signing", content: content, trigger: trigger))
     }
+}
+
+enum Silence {
+    /// One second of silence as a sound file, built in memory.
+    static let wav: Data = {
+        let samples: UInt32 = 8000
+        var data = Data()
+        func put<T>(_ value: T) { withUnsafeBytes(of: value) { data.append(contentsOf: $0) } }
+        data.append(contentsOf: Array("RIFF".utf8)); put(36 + samples); data.append(contentsOf: Array("WAVEfmt ".utf8))
+        put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(samples); put(samples); put(UInt16(1)); put(UInt16(8))
+        data.append(contentsOf: Array("data".utf8)); put(samples)
+        data.append(Data(repeating: 128, count: Int(samples)))
+        return data
+    }()
 }

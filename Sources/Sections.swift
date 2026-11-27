@@ -174,6 +174,7 @@ struct VaultView: View {
                         }
                     }
                     toggle("Screen shield", "Hides chats in the app switcher and while recording", $store.settings.screenShield)
+                    toggle("Alerts in the background", "Keeps the lines listening after you leave the app. Uses more battery", background)
                     toggle("Cloak messages", "Blurs messages in a chat and previews on the deck until tapped",
                            Binding(get: { store.cloaked }, set: { store.setCloak($0) }))
                     toggle("Link check", "Shows where a link really goes before it opens", $store.settings.linkCheck)
@@ -203,6 +204,10 @@ struct VaultView: View {
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
         }
+    }
+
+    private var background: Binding<Bool> {
+        Binding(get: { store.settings.listens }, set: { store.settings.background = $0 })
     }
 
     private var faceID: Binding<Bool> {

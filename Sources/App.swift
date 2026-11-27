@@ -10,6 +10,7 @@ struct SwitchboardApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
+                ParkingLot(lot: store.lot).ignoresSafeArea().allowsHitTesting(false)
                 RootView()
                 if store.locked {
                     LockView()
