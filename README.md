@@ -96,3 +96,7 @@ A free Apple ID signs the app for 7 days. Sideloadly's automatic refresh renews 
 ## Terms of the services
 
 Switchboard is an independent project. It is not affiliated with, endorsed by or supported by WhatsApp, Meta, Telegram, Tencent, X, LinkedIn, Google or Microsoft, and their names are used only to say which pages it opens. Each service's own terms of use apply to how its page is used, including inside this app. Check them before relying on Switchboard for an account that matters.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
