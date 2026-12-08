@@ -2,6 +2,7 @@ import SwiftUI
 
 /// What each version brought, newest first.
 let versionHistory: [(version: String, notes: String)] = [
+    ("2.3.1", "Removing a channel and the panic wipe now also clear its alerts, downloaded files and leftover profile, and an erase that was cut short is finished at the next start. A removed burner stops running at once. Text made ready before a decoy unlock stays out of the decoy deck. Times written as a.m. and p.m. are read correctly. Two pinned chats with the same name both show. New chat starts with the code for the phone's region and remembers the last one used."),
     ("2.3.0", "Settings screen. Seven alert tones, a tone for each line and for follow-ups, quiet hours, alerts without the sender and message, test alert."),
     ("2.2.0", "Alerts for new messages on every line, with the app open or in the background. Unread badge on the app icon."),
     ("2.1.0", "Pickers, menus and dialogs kept on the screen. Lock delay, and Face ID that opens by itself. Burners for any service or site. WeChat, Messenger and any other site as channels. Cloak, transcript, draft translation and styling, pinned chats, fill-in quick replies."),

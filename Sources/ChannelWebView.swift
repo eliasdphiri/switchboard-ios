@@ -52,6 +52,15 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     /// When the page last finished loading or linking. Unread counts that rise right after that are old news, not new messages.
     var settled = Date()
     private var count = 0
+    /// True while a keep-awake loop is running in this page, so a second one is never started beside it.
+    private var awake = false
+    /// True once the channel has been removed. Nothing may keep its page running after that.
+    private var gone = false
+
+    /// Files a channel hands over are kept here until they have been shared.
+    private static let downloadFolder = FileManager.default.temporaryDirectory.appendingPathComponent("downloads")
+    /// Deletes every file left over from earlier downloads.
+    static func clearDownloads() { try? FileManager.default.removeItem(at: downloadFolder) }
 
     init(channel: Channel, store: Store, rules: WKContentRuleList?) {
         self.channel = channel
@@ -106,6 +115,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     func teardown() {
+        gone = true
         retry?.cancel()
         titleWatch = nil
         configuration.userContentController.removeScriptMessageHandler(forName: "sb")
@@ -171,12 +181,17 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
 
     /// Keeps this page running while the app is in the background: iOS lets a page run for as long as a call into it stays open.
     func stayAwake(while wanted: @escaping @MainActor () -> Bool) {
+        // One loop for each page. Leaving and coming back within one wait would otherwise stack a new loop on the old one.
+        guard !awake, !gone else { return }
+        awake = true
         Task {
-            while wanted() {
+            // A removed channel stops here, so its page is let go and its profile can be erased.
+            while !gone, wanted() {
                 let began = Date()
                 _ = try? await callAsyncJavaScript("await new Promise(done => setTimeout(done, 20000))", arguments: [:], contentWorld: .defaultClient)
                 if Date().timeIntervalSince(began) < 2 { try? await Task.sleep(for: .seconds(5)) }
             }
+            awake = false
         }
     }
 
@@ -234,7 +249,7 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = ChannelWebView.downloadFolder.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent(suggestedFilename)
         downloads[ObjectIdentifier(download)] = url
@@ -249,7 +264,8 @@ final class ChannelWebView: WKWebView, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        downloads[ObjectIdentifier(download)] = nil
+        // A failed download leaves a partial file behind. Remove it with its folder.
+        if let url = downloads.removeValue(forKey: ObjectIdentifier(download)) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     }
 
     // MARK: page prompts

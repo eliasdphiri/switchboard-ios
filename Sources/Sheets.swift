@@ -148,9 +148,18 @@ struct CommandSheet: View {
     }
 }
 
+/// Dialling codes by region, so the code box starts with the one for the phone's own region.
+private let dialCodes = [
+    "ZA": "27", "BW": "267", "NA": "264", "ZW": "263", "ZM": "260", "MZ": "258", "MW": "265", "TZ": "255", "KE": "254", "UG": "256",
+    "NG": "234", "GH": "233", "EG": "20", "GB": "44", "IE": "353", "US": "1", "CA": "1", "DE": "49", "FR": "33", "NL": "31",
+    "ES": "34", "IT": "39", "PT": "351", "AE": "971", "IN": "91", "CN": "86", "SG": "65", "AU": "61", "NZ": "64", "BR": "55",
+]
+
 struct NewChatSheet: View {
     @EnvironmentObject var store: Store
-    @State private var code = "+260"
+    /// The code used last time, so it does not have to be typed again.
+    @AppStorage("dialCode") private var lastCode = ""
+    @State private var code = ""
     @State private var number = ""
     @State private var line: UUID?
     @State private var reply: UUID?
@@ -187,10 +196,14 @@ struct NewChatSheet: View {
                 }
                 Button("Open chat") {
                     let text = store.replies.first { $0.id == reply }?.text ?? ""
+                    lastCode = code
                     store.newChat(line: line ?? lines[0].id, phone: code + number, text: text)
                 }
                 .buttonStyle(PrimaryStyle(accent: store.accent)).disabled(number.filter(\.isNumber).count < 6)
             }
+        }
+        .onAppear {
+            if code.isEmpty { code = lastCode.isEmpty ? "+" + (dialCodes[Locale.current.region?.identifier ?? ""] ?? "") : lastCode }
         }
     }
 }

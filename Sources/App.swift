@@ -22,7 +22,11 @@ struct SwitchboardApp: App {
             .environmentObject(store)
             .preferredColorScheme(.dark)
             .tint(store.accent)
-            .onAppear { store.start() }
+            .onAppear {
+                store.start()
+                // A recording that was already running when the app opened sends no change notice.
+                captured = UIScreen.main.isCaptured
+            }
             .onChange(of: phase) { _, now in
                 if now == .background { store.away() } else if now == .active { store.back() }
             }

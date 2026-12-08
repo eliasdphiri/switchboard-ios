@@ -93,6 +93,8 @@ final class Store: ObservableObject {
     @Published var code: [UUID: UIImage] = [:]
     /// Lines that have been linked at least once, so a slow start is not mistaken for a line that needs pairing.
     private var linkedOnce: Set<String> { didSet { defaults.set(Array(linkedOnce), forKey: "linkedOnce") } }
+    /// Removed channels whose profile is still to be erased from the phone. Saved, so an erase that was cut short is finished at the next start.
+    private var doomed: Set<String> { didSet { defaults.set(Array(doomed), forKey: "doomed") } }
     /// Colour of the open chat's own header, so the status bar area can match it.
     @Published var bar: [UUID: Color] = [:]
     /// Whose message was last in a chat, as read while that chat was open.
@@ -129,6 +131,7 @@ final class Store: ObservableObject {
         cleared = UserDefaults.standard.dictionary(forKey: "cleared") as? [String: Double] ?? [:]
         pins = UserDefaults.standard.stringArray(forKey: "pins") ?? []
         linkedOnce = Set(UserDefaults.standard.stringArray(forKey: "linkedOnce") ?? (load("lines") ?? [Channel]()).map(\.id.uuidString))
+        doomed = Set(UserDefaults.standard.stringArray(forKey: "doomed") ?? [])
         locked = settings.faceID || Passcode.isSet
         Palette.skin = settings.skin
     }
@@ -186,6 +189,13 @@ final class Store: ObservableObject {
             Task { @MainActor in self?.silence?.play() }
         }
         channels.forEach { _ = webView(for: $0) }
+        ChannelWebView.clearDownloads()
+        // Profiles of channels removed earlier, if the app closed before they could be erased.
+        let leftovers = doomed.compactMap(UUID.init(uuidString:)).filter { id in !channels.contains { $0.id == id } }
+        Task {
+            for id in leftovers { _ = try? await WKWebsiteDataStore.remove(forIdentifier: id) }
+            doomed.subtract(leftovers.map(\.uuidString))
+        }
         Task {
             rules = await Shield.rules()
             guard let rules, settings.blockTrackers else { return }
@@ -281,20 +291,45 @@ final class Store: ObservableObject {
     }
 
     func remove(_ id: UUID) async {
+        let kept = forget(id)
+        await clearAlerts(for: id)
+        if kept { await erase(id) }
+    }
+
+    /// Takes a channel out of the app at once, with everything kept about it. True when it has a saved profile that still has to be erased.
+    private func forget(_ id: UUID) -> Bool {
         let burner = channel(id)?.burner ?? false
         views.removeValue(forKey: id)?.teardown()
         route.removeAll { $0 == id }
         channels.removeAll { $0.id == id }
         unread[id] = nil; state[id] = nil; openChat[id] = nil; feed[id] = nil; linked[id] = nil; bar[id] = nil; code[id] = nil; webVersion[id] = nil
+        lastAlert[id] = nil
         linkedOnce.remove(id.uuidString)
         saved.followUps.filter { $0.channel == id }.forEach(finish)
         saved.notes.removeAll { $0.channel == id }
-        pins.removeAll { $0.hasPrefix(id.uuidString) }
-        guard !burner else { return }
-        for _ in 0..<3 {
-            if (try? await WKWebsiteDataStore.remove(forIdentifier: id)) != nil { return }
+        let own = id.uuidString + "|"
+        pins.removeAll { $0.hasPrefix(own) }
+        if cleared.keys.contains(where: { $0.hasPrefix(own) }) { cleared = cleared.filter { !$0.key.hasPrefix(own) } }
+        seen = seen.filter { !$0.key.hasPrefix(own) }
+        if settings.tones?[id.uuidString] != nil { settings.tones?[id.uuidString] = nil }
+        if !burner { doomed.insert(id.uuidString) }
+        return !burner
+    }
+
+    /// Erases a removed channel's profile. iOS refuses for as long as the channel's page is still closing down, which can take
+    /// some seconds after the app has been in the background, so it is tried for half a minute. What is left is erased at the next start.
+    private func erase(_ id: UUID) async {
+        for _ in 0..<30 {
+            if (try? await WKWebsiteDataStore.remove(forIdentifier: id)) != nil { doomed.remove(id.uuidString); return }
             try? await Task.sleep(for: .seconds(1))
         }
+    }
+
+    /// Takes a removed channel's alerts off the lock screen and out of Notification Centre.
+    private func clearAlerts(for id: UUID) async {
+        let center = UNUserNotificationCenter.current()
+        let old = await center.deliveredNotifications().filter { $0.request.content.threadIdentifier == id.uuidString }.map(\.request.identifier)
+        center.removeDeliveredNotifications(withIdentifiers: old)
     }
 
     /// A throwaway session of any service: never saved, erased when the app locks or closes.
@@ -484,6 +519,8 @@ final class Store: ObservableObject {
         decoy = asDecoy
         locked = false
         heldLocked = false
+        // Text made ready before the lock belongs to the real deck. The decoy deck must not show it.
+        if asDecoy { pendingText = nil }
         guard let a = arrival, !asDecoy else { return }
         arrival = nil
         arrive(channel: a.0, chat: a.1, message: a.2)
@@ -496,20 +533,31 @@ final class Store: ObservableObject {
         hasDecoy = Passcode.hasDecoy
     }
 
-    /// Erases every channel, note, reply, follow-up and code from this phone.
+    /// Erases every channel, note, reply, follow-up, alert, download and code from this phone.
     func panic() async {
         route = []; sheet = nil
-        for id in channels.map(\.id) { await remove(id) }
+        // Everything the app shows or keeps goes first, in one step. The saved profiles are erased after that, since iOS can make that wait.
+        var profiles: [UUID] = []
+        for id in channels.map(\.id) where forget(id) { profiles.append(id) }
         saved = Saved()
         cleared = [:]
         pins = []
+        seen = [:]
+        pendingText = nil
+        arrival = nil
         settings = Settings()
         setCode(nil, decoy: false)
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        defaults.removeObject(forKey: "dialCode")
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        center.removeAllDeliveredNotifications()
+        try? await center.setBadgeCount(0)
         UIPasteboard.general.items = []
+        ChannelWebView.clearDownloads()
         if UIApplication.shared.alternateIconName != nil { try? await UIApplication.shared.setAlternateIconName(nil) }
         tab = 0
         flash("Wiped. Every channel is gone from this phone.")
+        for id in profiles { await erase(id) }
     }
 
     func setPlainIcon(_ on: Bool) {

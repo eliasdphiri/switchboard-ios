@@ -67,23 +67,24 @@ struct DeckView: View {
     /// Chats pinned to the deck: one tap opens them.
     @ViewBuilder
     private var pinned: some View {
-        let live = store.pins.compactMap { key -> (UUID, String)? in
+        // Listed by the whole pin, channel and chat together: two lines can each have a chat with the same name.
+        let live = store.pins.compactMap { key -> (key: String, id: UUID, chat: String)? in
             let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
             guard parts.count == 2, let id = UUID(uuidString: parts[0]), store.visible.contains(where: { $0.id == id }) else { return nil }
-            return (id, parts[1])
+            return (key, id, parts[1])
         }
         if !live.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(live, id: \.1) { id, chat in
-                        Button { store.open(id, chat: chat) } label: {
+                    ForEach(live, id: \.key) { pin in
+                        Button { store.open(pin.id, chat: pin.chat) } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(store.color(id))
-                                Text(chat).font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
+                                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(store.color(pin.id))
+                                Text(pin.chat).font(.footnote.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
                             }
                             .padding(.horizontal, 10).frame(minHeight: 36).panel()
                         }
-                        .contextMenu { Button("Unpin") { store.togglePin(id, chat) } }
+                        .contextMenu { Button("Unpin") { store.togglePin(pin.id, pin.chat) } }
                     }
                 }
             }

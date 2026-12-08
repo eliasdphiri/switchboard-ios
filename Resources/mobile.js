@@ -227,7 +227,9 @@
     return clean.map((t, i) => {
       const n = nums[i];
       if (t.includes(':') && n.length >= 2) {
-        const h = n[0] % 12 + (t.includes('pm') ? 12 : t.includes('am') ? 0 : n[0] >= 12 ? 12 : 0);
+        // Letters only, so "2:15 p.m." and "2:15 p. m." read the same as "2:15 pm".
+        const half = t.replace(/[^a-z]/g, '');
+        const h = n[0] % 12 + (half.includes('pm') ? 12 : half.includes('am') ? 0 : n[0] >= 12 ? 12 : 0);
         const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, n[1]).getTime();
         return at > now.getTime() + 12e4 ? at - 864e5 : at;
       }
@@ -390,7 +392,7 @@
     for (let e = edit; e && e.id !== 'main' && chain.length < 9; e = e.parentElement) chain.push(box(e));
     const r = edit?.getBoundingClientRect();
     return JSON.stringify({
-      build: 7, mode, linked, web: webVersion, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
+      build: 8, mode, linked, web: webVersion, lang: [root.lang, navigator.language], platform: navigator.platform, touch: navigator.maxTouchPoints,
       view: [innerWidth, innerHeight, screen.width, root.scrollWidth, root.scrollHeight, Math.round(scrollY), devicePixelRatio],
       above: [...document.querySelectorAll('[data-sb-up]')].map(box),
       viewport: document.querySelector('meta[name="viewport"]')?.content, focus: document.activeElement?.localName,
